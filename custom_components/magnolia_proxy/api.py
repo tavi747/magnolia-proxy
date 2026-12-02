@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from http import HTTPStatus
 import json
+import logging
 from typing import Any
 
 from aiohttp import web
@@ -22,6 +23,8 @@ from . import replace_report
 from .device_copy import async_copy_device
 from .energy_history import async_list_energy_history, recorder_available
 from .storage import MagnoliaProxyStore, is_energy_entity
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def async_register_api(hass: HomeAssistant, store: MagnoliaProxyStore) -> None:
@@ -437,10 +440,50 @@ class MagnoliaReplaceApplyView(_MagnoliaView):
                 "'match_state' must map proxy ids to 'on' or 'off'",
                 HTTPStatus.BAD_REQUEST,
             )
+        # Proxies with nothing to follow on the new device: proxy id -> new ID
+        # for the old source ("" removes the proxy and leaves the source as is).
+        remove = body.get("remove", {})
+        if not isinstance(remove, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in remove.items()
+        ):
+            return self.json_message(
+                "'remove' must be an object of strings", HTTPStatus.BAD_REQUEST
+            )
+        if overlap := set(remove) & set(mappings):
+            return self.json_message(
+                f"A proxy cannot be both remapped and removed: {', '.join(sorted(overlap))}",
+                HTTPStatus.BAD_REQUEST,
+            )
         before = replace_report.snapshot(self.hass, self.store, list(mappings))
         rejected = await apply_proxy_mappings(
             self.store, mappings, energy_modes, allow_switch_as_x=True
         )
+        removed: list[dict] = []
+        for pid, new_source_id in remove.items():
+            proxy = self.store.get_proxy(pid)
+            if proxy is None:
+                rejected.append(pid)
+                continue
+            entity_id = replace_report.proxy_entity_id(self.hass, proxy)
+            try:
+                result = await self.store.async_delete_proxy(
+                    pid, rename_source_to=new_source_id or None
+                )
+            except ValueError as exc:
+                _LOGGER.warning("Removing proxy %s failed: %s", pid, exc)
+                rejected.append(pid)
+                continue
+            if result is not None:
+                removed.append(
+                    replace_report.removed_entry(
+                        self.hass,
+                        pid,
+                        proxy["name"],
+                        entity_id,
+                        proxy["source_entity"],
+                        result["source_entity"],
+                    )
+                )
         applied = [
             pid
             for pid in mappings
@@ -456,4 +499,5 @@ class MagnoliaReplaceApplyView(_MagnoliaView):
         report = replace_report.build_report(
             self.hass, self.store, before, applied, matched, wanted
         )
+        report["removed"] = removed
         return self.json({"applied": True, "rejected": rejected, "report": report})

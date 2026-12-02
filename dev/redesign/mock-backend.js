@@ -365,7 +365,8 @@ async function callApi(method, path, body) {
       let reason = c.length === 1 ? null : c.length ? "multiple_candidates" : asX.length ? "switch_as_x" : "no_matching_entity";
       const sel = c.length === 1 ? c[0] : c.includes(p.source_entity) ? p.source_entity : same.length === 1 ? same[0].entity_id : null;
       if (!c.length && !asX.length) c = db.sources.filter((s) => allowedFor(p, s)).map((s) => s.entity_id).sort();
-      return { proxy_id: p.id, proxy_name: p.name, locked_domain: p.domain, current_source_entity: p.source_entity,
+      return { proxy_id: p.id, proxy_name: p.name, proxy_entity_id: proxyView(p, db.devices[p.virtual_device_id]?.name).entity_id,
+        locked_domain: p.domain, current_source_entity: p.source_entity,
         candidates: [...c, ...asX], selected_source_entity: reason === "no_matching_entity" || reason === "switch_as_x" ? null : sel,
         conflict_reason: reason, switch_as_x: asX };
     }) };
@@ -392,6 +393,27 @@ async function callApi(method, path, body) {
         p.source_entity = src;
       } catch { rejected.push(pid); }
     }
+    // Proxies with nothing to follow: delete, optionally renaming the old source (mirrors api.py/storage.py).
+    const removed = [];
+    for (const [pid, to] of Object.entries(body.remove || {})) {
+      const p = db.proxies[pid];
+      if (!p || pid in (body.mappings || {})) { rejected.push(pid); continue; }
+      const v = viewOf(pid), src = sourceOf(p.source_entity), newId = String(to || "").trim().toLowerCase();
+      const dom = p.source_entity.split(".")[0];
+      const used = new Set([...db.sources.map((x) => x.entity_id),
+        ...Object.values(db.proxies).filter((o) => o !== p).map((o) => proxyView(o, db.devices[o.virtual_device_id]?.name).entity_id)]);
+      if (newId && (!src || !src.renamable || !/^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$/.test(newId)
+        || newId.split(".")[0] !== dom || newId === p.source_entity || used.has(newId))) { rejected.push(pid); continue; }
+      delete db.proxies[pid];
+      if (newId) { const old = src.entity_id; src.entity_id = newId;
+        for (const o of Object.values(db.proxies)) if (o.source_entity === old) o.source_entity = newId; }
+      const ids = [v.entity_id, ...(newId ? [p.source_entity] : [])];
+      removed.push({ proxy_id: pid, name: p.name, entity_id: v.entity_id, old_source: p.source_entity, source_after: newId || p.source_entity,
+        used_by: MOCK_AUTOMATIONS.filter((a) => (a.entities || []).some((e) => ids.includes(e)))
+          .map((a) => ({ entity_id: a.entity_id, kind: a.entity_id.split(".")[0], name: a.name, state: a.state,
+            edit_path: a.entity_id.startsWith("script.") ? "/config/script/edit/" + a.entity_id.split(".")[1] : "/config/automation/edit/" + a.id,
+            reasons: [`uses ${ids.find((e) => (a.entities || []).includes(e))}`] })) });
+    }
     // Mirrors replace_report.py: carry on/off over, then list who uses what.
     const applied = Object.keys(before).filter((pid) => !rejected.includes(pid) && db.proxies[pid].source_entity !== before[pid].source);
     const matched = {};
@@ -416,7 +438,7 @@ async function callApi(method, path, body) {
         match: (body.match_state || {})[pid] || null, matched: matched[pid] ?? null,
         used_by: MOCK_AUTOMATIONS.filter((a) => (a.entities || []).includes(v.entity_id)).map((a) => ref(a)) };
     });
-    return { applied: true, rejected, report: { proxies, old_device: [...old.values()] } };
+    return { applied: true, rejected, report: { proxies, old_device: [...old.values()], removed } };
   }
   throw err(404, `No mock for ${method} ${path}`);
 }
