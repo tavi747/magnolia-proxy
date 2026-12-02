@@ -951,13 +951,20 @@ class MagnoliaProxyStore:
         return moved_entries
 
     async def async_delete_proxy(
-        self, proxy_id: str, rename_source: bool = False
+        self,
+        proxy_id: str,
+        rename_source: bool = False,
+        rename_source_to: str | None = None,
     ) -> dict[str, Any] | None:
         """Remove a proxy definition and reload its virtual device entry.
 
         rename_source gives the source entity the deleted proxy's entity ID,
         so dashboards and automations that used the proxy follow the source
         (the reverse of taking over the source's ID when creating a proxy).
+
+        rename_source_to instead renames the source to that ID, e.g. to move
+        an old device's entity out of the way when a replacement device has
+        nothing for this proxy to follow.
 
         Returns None if the proxy does not exist, else
         {"deleted": True, "source_entity": <the source's ID afterwards>}.
@@ -971,6 +978,9 @@ class MagnoliaProxyStore:
             proxy["domain"], DOMAIN, f"{proxy_id}_{proxy['domain']}"
         )
         source_entity = proxy["source_entity"]
+        new_source_id = (rename_source_to or "").strip().lower() or None
+        if rename_source and new_source_id is not None:
+            raise ValueError("Choose either rename_source or rename_source_to")
         if rename_source:
             # Check before anything is removed.
             if entity_id is None:
@@ -982,6 +992,29 @@ class MagnoliaProxyStore:
                 )
             if entity_id.split(".", 1)[0] != source_entity.split(".", 1)[0]:
                 raise ValueError("The source and the proxy have different domains")
+            new_source_id = entity_id
+        elif new_source_id is not None:
+            source_domain = source_entity.split(".", 1)[0]
+            if not valid_entity_id(new_source_id) or (
+                new_source_id.split(".", 1)[0] != source_domain
+            ):
+                raise ValueError(
+                    f"The source's new ID must be a valid '{source_domain}.object_id' "
+                    "entity ID"
+                )
+            if new_source_id == source_entity:
+                raise ValueError("The source's new ID must differ from its current ID")
+            if ent_reg.async_get(source_entity) is None:
+                raise ValueError(
+                    f"{source_entity} cannot be renamed: it has no unique ID, "
+                    "so it is not in the entity registry"
+                )
+            # The proxy's own ID is freed by the delete; any other must be unused.
+            if new_source_id != entity_id and (
+                ent_reg.async_get(new_source_id) is not None
+                or self.hass.states.get(new_source_id) is not None
+            ):
+                raise ValueError(f"{new_source_id} is already in use")
 
         del self._proxies[proxy_id]
         self.energy.remove(proxy_id)
@@ -995,20 +1028,21 @@ class MagnoliaProxyStore:
         if entry is not None:
             await self.hass.config_entries.async_reload(entry.entry_id)
 
-        if rename_source and entity_id is not None:
-            # The proxy's state is removed asynchronously; wait so the source
-            # can take the freed entity ID.
-            await self._async_wait_state_removed(entity_id)
+        if new_source_id is not None:
+            if new_source_id == entity_id:
+                # The proxy's state is removed asynchronously; wait so the
+                # source can take the freed entity ID.
+                await self._async_wait_state_removed(entity_id)
             self._renaming.add(source_entity)
             try:
-                ent_reg.async_update_entity(source_entity, new_entity_id=entity_id)
+                ent_reg.async_update_entity(source_entity, new_entity_id=new_source_id)
             finally:
                 self._renaming.discard(source_entity)
-            moved_entries = self._follow_source_rename(source_entity, entity_id)
+            moved_entries = self._follow_source_rename(source_entity, new_source_id)
             await self.async_save()
             for entry_id in moved_entries:
                 await self.hass.config_entries.async_reload(entry_id)
-            source_entity = entity_id
+            source_entity = new_source_id
 
         return {"deleted": True, "source_entity": source_entity}
 
