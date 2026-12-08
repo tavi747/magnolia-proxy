@@ -305,6 +305,15 @@ button.chip{border:0;min-height:36px}
 #wrap[data-wide="1"] .stage{display:grid;grid-template-columns:minmax(290px,340px) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 #wrap[data-wide="1"] .screen{min-height:0;position:relative;inset:auto;overflow:hidden;transform:none!important;visibility:visible!important;box-shadow:none!important}
 #wrap[data-wide="1"] #railScreen{border-right:1px solid var(--line);background:var(--bg)}
+/* Collapsible rail (wide only); the choice is remembered per browser. */
+.railbtn{margin-left:auto;color:var(--text2)}
+.railopen{display:none;margin:0 4px 0 -8px;color:var(--text2)}
+#wrap[data-wide="0"] .railbtn{display:none}
+#wrap[data-wide="1"] .stage{transition:grid-template-columns .25s var(--ease)}
+#wrap[data-wide="1"][data-rail="0"] .stage{grid-template-columns:0 minmax(0,1fr)}
+#wrap[data-wide="1"][data-rail="0"] #railScreen{visibility:hidden!important;border-right:0}
+#wrap[data-wide="1"][data-rail="0"] .railopen{display:inline-grid}
+#wrap[data-rail="0"] .dndhint{display:none!important}
 #wrap[data-wide="1"] #detailScreen{background:var(--bg)}
 #wrap[data-wide="1"] .back{display:none}
 #wrap[data-wide="1"] .dtop{padding-left:12px}
@@ -334,6 +343,7 @@ const PANEL_HTML = `
           <button class="iconbtn" id="menuBtn" data-act="menu" aria-label="Open sidebar" hidden><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
           <div class="mark"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10M7 12h10M7 17h6"/><circle cx="18" cy="17" r="1.6"/></svg></div>
           <h1>Magnolia Proxy<small>Virtual devices &amp; proxies</small></h1>
+          <button class="iconbtn railbtn" data-act="rail-toggle" aria-label="Collapse device list" title="Collapse device list ([)" aria-expanded="true" aria-controls="railScreen"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15.5 10l-2 2 2 2"/></svg></button>
         </div>
         <div class="search">
           <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg>
@@ -383,6 +393,7 @@ const P = {
   siren:'<path d="M7 18v-6a5 5 0 0 1 10 0v6M5 21h14v-3H5zM12 3v1M4.2 6.2l.7.7M19.8 6.2l-.7.7"/>',
   valve:'<path d="M3 9v6M21 9v6M3 12h6M15 12h6M9 9l6 6V9l-6 6zM12 12V6M9 6h6"/>',
   energy:'<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
+  rail:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M13.5 10l2 2-2 2"/>',
   chev:'<path d="M9 6l6 6-6 6"/>', up:'<path d="M6 15l6-6 6 6"/>', down:'<path d="M6 9l6 6 6-6"/>', back:'<path d="M15 6l-6 6 6 6"/>', plus:'<path d="M12 5v14M5 12h14"/>',
   copy:'<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
   trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
@@ -400,13 +411,17 @@ const FOLD_KEY = "magnolia_proxy.folded_source_devices";
 const VIEW_KEY = "magnolia_proxy.device_view";
 function loadView(){ try { return localStorage.getItem(VIEW_KEY) === "manual" ? "manual" : "grouped"; } catch (_) { return "grouped"; } }
 function saveView(){ try { localStorage.setItem(VIEW_KEY, S.view); } catch (_) { /* storage unavailable */ } }
+// Whether the device list (rail) is shown in the wide split view, remembered per browser.
+const RAIL_KEY = "magnolia_proxy.rail_collapsed";
+function loadRail(){ try { return localStorage.getItem(RAIL_KEY) !== "1"; } catch (_) { return true; } }
+function saveRail(){ try { localStorage.setItem(RAIL_KEY, S.rail ? "0" : "1"); } catch (_) { /* storage unavailable */ } }
 function loadFolded(){ try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || "[]")); } catch (_) { return new Set(); } }
 const S = {
   data:null, loading:true, loadErr:null, sel:null, screen:"list", expanded:null, q:"", error:null, busy:false,
   edit:{}, fresh:null,
   comp:{open:false,name:"",nameTouched:false,source:"",srcText:"",takeover:false,eid:"",eidTouched:false,ren:"",renTouched:false,mode:"zero",hist:"",histItems:null,histUnit:null,histLoading:false,histErr:null},
   sheet:null, fail:false, sig:"", simOpen:false,
-  folded:loadFolded(), view:loadView(),
+  folded:loadFolded(), view:loadView(), rail:loadRail(),
 };
 function saveFolded(){ try { localStorage.setItem(FOLD_KEY, JSON.stringify([...S.folded])); } catch (_) { /* storage unavailable */ } }
 const srcMap = () => { const m = {}; (S.data?.source_entities||[]).forEach(s => m[s.entity_id]=s); return m; };
@@ -519,7 +534,8 @@ function renderRail(){
 
 function renderDetail(){
   const head = $("#dhead"), body = $("#dbody"), bar = $("#dbar");
-  const backBtn = `<button class="iconbtn back" data-act="back" aria-label="Back to devices">${svg(P.back)}</button>`;
+  const backBtn = `<button class="iconbtn back" data-act="back" aria-label="Back to devices">${svg(P.back)}</button>`
+    + `<button class="iconbtn railopen" data-act="rail-toggle" aria-label="Show device list" title="Show device list ([)" aria-expanded="false" aria-controls="railScreen">${svg(P.rail)}</button>`;
   if (S.loading) { head.innerHTML = `<div class="dtop">${backBtn}<div class="dtitle"><h2>Loading…</h2></div></div>`; body.innerHTML = '<div class="skel"></div>'.repeat(4); bar.innerHTML=""; return; }
   if (S.loadErr) { head.innerHTML = `<div class="dtop">${backBtn}<div class="dtitle"><h2>Unavailable</h2></div></div>`; body.innerHTML = `<div class="empty"><div class="ill">${svg(P.alert)}</div><h3>Can&rsquo;t reach Magnolia Proxy</h3><p>${esc(S.loadErr)}</p><button class="btn primary" data-act="retry">Try again</button></div>`; bar.innerHTML=""; return; }
   const g = group();
@@ -1168,7 +1184,8 @@ function applyScreen(){
   $("#stage").dataset.screen = S.screen;
   const desk = isWide();
   const r = $("#railScreen"), d = $("#detailScreen");
-  r.inert = !desk && S.screen === "detail" || !!S.sheet; d.inert = !desk && S.screen === "list" || !!S.sheet;
+  wrap.dataset.rail = S.rail ? "1" : "0";
+  r.inert = (desk ? !S.rail : S.screen === "detail") || !!S.sheet; d.inert = !desk && S.screen === "list" || !!S.sheet;
 }
 
 /* ---------- data ---------- */
@@ -1250,9 +1267,15 @@ function openComp(){
   S.expanded = null; render();
   setTimeout(() => { const n = $("#cp-name"); if (n) { n.focus({preventScroll:true}); n.scrollIntoView({block:"center", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto":"smooth"}); } }, 40);
 }
+function setRail(open, focus){
+  if (S.rail === open) return;
+  S.rail = open; saveRail(); applyScreen();
+  if (focus) { const b = root.querySelector(open ? ".railbtn" : ".railopen"); if (b) b.focus({preventScroll:true}); }
+}
 const ACT = {
   "select": el => selectDev(el.dataset.id),
   "back": goBack,
+  "rail-toggle": () => setRail(!S.rail, true),
   "retry": initialLoad,
   "dismiss": () => { S.error = null; render(); },
   "src-toggle": el => {
@@ -1584,7 +1607,8 @@ root.addEventListener("keydown", e => {
     }
     return;
   }
-  if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey) { e.preventDefault(); $("#q").focus(); return; }
+  if (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey) { e.preventDefault(); if (isWide()) setRail(true); $("#q").focus(); return; }
+  if (e.key === "[" && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && isWide()) { e.preventDefault(); setRail(!S.rail, true); return; }
   if ((e.key === "ArrowDown" || e.key === "ArrowUp") && t.classList && t.classList.contains("dev")) {
     const all = [...root.querySelectorAll("#railList .dev")]; const i = all.indexOf(t); const n = all[i + (e.key === "ArrowDown" ? 1 : -1)];
     if (n) { e.preventDefault(); n.focus(); if (isWide()) { S.sel = n.dataset.id; S.expanded = null; S.comp.open = false; render(); } }
