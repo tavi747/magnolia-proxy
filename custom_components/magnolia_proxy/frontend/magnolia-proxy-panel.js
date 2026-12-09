@@ -1620,16 +1620,24 @@ root.addEventListener("keydown", e => {
 
 /* ---------- lifecycle ---------- */
 let timer = null, ro = null, started = false;
-function measure(){ wrap.dataset.wide = host.clientWidth >= 760 ? "1" : "0"; applyScreen(); }
+// 100dvh is too tall when Home Assistant puts the panel below a top inset (the
+// iOS app): its bottom, with the New device button, ends below the screen. Fill
+// only the space from the panel's top to the bottom of the visible viewport.
+function fitHeight(){
+  const h = Math.round(innerHeight - Math.max(0, host.getBoundingClientRect().top));
+  if (h > 200) { const v = h + "px"; if (host.style.height !== v) host.style.height = v; }
+}
+function measure(){ fitHeight(); wrap.dataset.wide = host.clientWidth >= 760 ? "1" : "0"; applyScreen(); }
 return {
   onHass(){ if (!started) { started = true; initialLoad(); } },
   setNarrow(v){ $("#menuBtn").hidden = !v; },
   start(){
     if (!ro && typeof ResizeObserver !== "undefined") { ro = new ResizeObserver(measure); ro.observe(host); }
-    measure();
+    addEventListener("resize", measure); addEventListener("orientationchange", measure);
+    measure(); requestAnimationFrame(measure);
     if (!timer) timer = setInterval(refresh, 10000);
   },
-  stop(){ if (timer) { clearInterval(timer); timer = null; } if (ro) { ro.disconnect(); ro = null; } },
+  stop(){ removeEventListener("resize", measure); removeEventListener("orientationchange", measure); if (timer) { clearInterval(timer); timer = null; } if (ro) { ro.disconnect(); ro = null; } },
 };
 }
 
