@@ -176,6 +176,14 @@ legend{padding:0}
 .devlist{list-style:none;margin:0 calc(10px + var(--sr)) 0 calc(10px + var(--sl));padding:0}
 .area{margin:10px calc(16px + var(--sr)) 2px calc(24px + var(--sl));font-size:12.5px;font-weight:600;color:var(--text2);display:flex;align-items:center;gap:6px}
 .area .n{font-weight:500;opacity:.75}
+.area{margin-top:6px;margin-left:calc(16px + var(--sl))}
+.areah{display:flex;align-items:center;gap:6px;width:100%;min-height:36px;padding:4px 6px;border:0;border-radius:8px;background:none;font:inherit;color:inherit;text-align:left}
+@media (hover:hover){.areah:hover{background:var(--mp-soft)}}
+.areah .chev{width:16px;height:16px;flex:none;transform:rotate(90deg);transition:transform .2s var(--ease)}
+.areah[aria-expanded="false"] .chev{transform:none}
+.areah[aria-disabled="true"]{cursor:default}
+.areah[aria-disabled="true"] .chev{opacity:.35}
+.areah .sel{margin-left:auto;font-weight:500;color:var(--accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .rarea{margin:16px 2px 6px;font-size:12.5px;font-weight:600;color:var(--text2);display:flex;align-items:center;gap:6px}
 .rarea .n{font-weight:500;opacity:.75}
 .dev{position:relative;display:flex;align-items:center;gap:12px;width:100%;min-height:60px;padding:8px 12px 8px 14px;border:0;border-radius:14px;background:transparent;text-align:left;margin-bottom:2px}
@@ -415,13 +423,17 @@ function saveView(){ try { localStorage.setItem(VIEW_KEY, S.view); } catch (_) {
 const RAIL_KEY = "magnolia_proxy.rail_collapsed";
 function loadRail(){ try { return localStorage.getItem(RAIL_KEY) !== "1"; } catch (_) { return true; } }
 function saveRail(){ try { localStorage.setItem(RAIL_KEY, S.rail ? "0" : "1"); } catch (_) { /* storage unavailable */ } }
+// Collapsed area headings in the device list (area name, "" for "No area"), remembered per browser.
+const AREA_FOLD_KEY = "magnolia_proxy.folded_areas";
+function loadAreasFolded(){ try { return new Set(JSON.parse(localStorage.getItem(AREA_FOLD_KEY) || "[]")); } catch (_) { return new Set(); } }
+function saveAreasFolded(){ try { localStorage.setItem(AREA_FOLD_KEY, JSON.stringify([...S.areasFolded])); } catch (_) { /* storage unavailable */ } }
 function loadFolded(){ try { return new Set(JSON.parse(localStorage.getItem(FOLD_KEY) || "[]")); } catch (_) { return new Set(); } }
 const S = {
   data:null, loading:true, loadErr:null, sel:null, screen:"list", expanded:null, q:"", error:null, busy:false,
   edit:{}, fresh:null,
   comp:{open:false,name:"",nameTouched:false,source:"",srcText:"",takeover:false,eid:"",eidTouched:false,ren:"",renTouched:false,mode:"zero",hist:"",histItems:null,histUnit:null,histLoading:false,histErr:null},
   sheet:null, fail:false, sig:"", simOpen:false,
-  folded:loadFolded(), view:loadView(), rail:loadRail(),
+  folded:loadFolded(), view:loadView(), rail:loadRail(), areasFolded:loadAreasFolded(),
 };
 function saveFolded(){ try { localStorage.setItem(FOLD_KEY, JSON.stringify([...S.folded])); } catch (_) { /* storage unavailable */ } }
 const srcMap = () => { const m = {}; (S.data?.source_entities||[]).forEach(s => m[s.entity_id]=s); return m; };
@@ -520,11 +532,19 @@ function renderRail(){
   else {
     // Grouped by the devices' Home Assistant area; no headings when none has one.
     const groups = byArea(devs), titled = groups.some(([a]) => a);
-    h += groups.map(([a, ds]) => (titled ? `<h3 class="area">${a ? esc(a) : "No area"}<span class="n">${ds.length}</span></h3>` : "") +
-      `<ul class="devlist" role="list" aria-label="${titled ? esc(a || "No area") : "Virtual devices"}">` + ds.map(d => {
+    // Area headings fold their device list (remembered per browser); a search shows every area.
+    h += groups.map(([a, ds], gi) => {
+      const key = a || "", lid = "area-" + gi, open = !titled || !!q || !S.areasFolded.has(key);
+      const cur = !open && ds.find(d => d.id === S.sel);
+      const head = titled ? `<h3 class="area"><button class="areah" data-act="rail-area" data-id="${esc(key)}" aria-expanded="${open}" aria-controls="${lid}"` +
+        (q ? ` aria-disabled="true" title="Clear the search to collapse"` : "") + `>${svg(P.chev,"chev")}${a ? esc(a) : "No area"}<span class="n">${ds.length}</span>` +
+        (cur ? `<span class="sel">${esc(cur.name)}</span>` : "") + `</button></h3>` : "";
+      if (!open) return head;
+      return head + `<ul class="devlist" id="${lid}" role="list" aria-label="${titled ? esc(a || "No area") : "Virtual devices"}">` + ds.map(d => {
         const m = q ? d.proxies.filter(p => matches(p,q)).length : 0;
         return item(d.id, d.name, d.model || "Virtual Device", d.proxies.length, status(d.proxies), m ? " · "+m+" match"+(m>1?"es":"") : "");
-      }).join("") + `</ul>`).join("");
+      }).join("") + `</ul>`;
+    }).join("");
   }
   if (showUn) h += `<h2 class="sect">Unassigned</h2><ul class="devlist" role="list" aria-label="Unassigned proxies">` +
       item("unassigned","Unassigned proxies","Not part of any device",un.length,status(un)) + `</ul>`;
@@ -1282,6 +1302,12 @@ const ACT = {
     if (el.getAttribute("aria-disabled") === "true") return;
     const k = el.dataset.id; if (S.folded.has(k)) S.folded.delete(k); else S.folded.add(k);
     saveFolded(); render();
+  },
+  "rail-area": el => {
+    if (el.getAttribute("aria-disabled") === "true") return;
+    const k = el.dataset.id; if (S.areasFolded.has(k)) S.areasFolded.delete(k); else S.areasFolded.add(k);
+    saveAreasFolded(); render();
+    const b = [...root.querySelectorAll(".areah")].find(x => x.dataset.id === k); if (b) b.focus({preventScroll:true});
   },
   "view": el => { S.view = el.dataset.id; saveView(); render(); },
   "order": el => {
