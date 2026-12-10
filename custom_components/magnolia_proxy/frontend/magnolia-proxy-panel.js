@@ -1649,9 +1649,26 @@ let timer = null, ro = null, started = false;
 // 100dvh is too tall when Home Assistant puts the panel below a top inset (the
 // iOS app): its bottom, with the New device button, ends below the screen. Fill
 // only the space from the panel's top to the bottom of the visible viewport.
+// Measure the top as laid out, not as scrolled: when the list hits its end, iOS
+// hands the swipe on to the page, which scrolls the whole panel up. Measuring
+// the scrolled top would grow the panel by that much, keeping the page
+// scrollable and the header's top half under the status bar.
+function layoutTop(){
+  let top = host.getBoundingClientRect().top + (scrollY || 0);
+  for (let n = host.parentNode || host.host; n && n !== document; n = n.parentNode || n.host) {
+    if (n.nodeType === 1 && n !== document.documentElement && n !== document.body) top += n.scrollTop || 0;
+  }
+  return Math.max(0, top);
+}
 function fitHeight(){
-  const h = Math.round(innerHeight - Math.max(0, host.getBoundingClientRect().top));
+  const h = Math.round(innerHeight - layoutTop());
   if (h > 200) { const v = h + "px"; if (host.style.height !== v) host.style.height = v; }
+}
+// Once the panel fits, the page has nothing left to scroll; put back any
+// offset it already took.
+function onPageScroll(){
+  fitHeight();
+  if (scrollY > 0 && document.documentElement.scrollHeight <= innerHeight + 1) scrollTo(0, 0);
 }
 function measure(){ fitHeight(); wrap.dataset.wide = host.clientWidth >= 760 ? "1" : "0"; applyScreen(); }
 return {
@@ -1659,11 +1676,11 @@ return {
   setNarrow(v){ $("#menuBtn").hidden = !v; },
   start(){
     if (!ro && typeof ResizeObserver !== "undefined") { ro = new ResizeObserver(measure); ro.observe(host); }
-    addEventListener("resize", measure); addEventListener("orientationchange", measure);
+    addEventListener("resize", measure); addEventListener("orientationchange", measure); addEventListener("scroll", onPageScroll, { passive:true });
     measure(); requestAnimationFrame(measure);
     if (!timer) timer = setInterval(refresh, 10000);
   },
-  stop(){ removeEventListener("resize", measure); removeEventListener("orientationchange", measure); if (timer) { clearInterval(timer); timer = null; } if (ro) { ro.disconnect(); ro = null; } },
+  stop(){ removeEventListener("resize", measure); removeEventListener("orientationchange", measure); removeEventListener("scroll", onPageScroll); if (timer) { clearInterval(timer); timer = null; } if (ro) { ro.disconnect(); ro = null; } },
 };
 }
 
