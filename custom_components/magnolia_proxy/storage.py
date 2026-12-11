@@ -295,6 +295,13 @@ class MagnoliaProxyStore:
             if entry is not None and entry.state is config_entries.ConfigEntryState.LOADED:
                 await self.hass.config_entries.async_reload(entry_id)
 
+    def raw_records(self) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
+        """Return the stored device and proxy records (live dicts, by ID).
+
+        Used by backup import/export, which edits them in bulk and saves once.
+        """
+        return self._devices, self._proxies
+
     def list_devices(self) -> list[dict[str, Any]]:
         """Return all virtual device records with attached proxy definitions.
 

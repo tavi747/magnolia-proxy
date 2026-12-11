@@ -199,7 +199,17 @@ legend{padding:0}
 .dev .chev{color:var(--text2);width:18px;height:18px}
 .dev mark,.rname mark{background:var(--mp-soft2);color:inherit;border-radius:3px}
 .rfoot{padding:10px calc(16px + var(--sr)) calc(12px + var(--sb)) calc(16px + var(--sl));border-top:1px solid var(--line);background:var(--bg)}
-.rfoot .btn{width:100%;min-height:48px}
+.rfoot{display:flex;gap:8px}
+.rfoot .btn{flex:1;min-height:48px}
+.rfoot .iconbtn{flex:none;width:48px;height:48px;border-radius:12px;border:1px solid var(--line)}
+.bk{margin:0 0 18px}
+.bk .btn{width:100%}
+.bk-sum{list-style:none;margin:0 0 14px;padding:0}
+.bk-sum li{padding:8px 0;border-bottom:1px solid var(--line);font-size:14px}
+.bk-sum li:last-child{border-bottom:0}
+.bk-sum .who{display:block;color:var(--text2);font-size:13px;overflow-wrap:anywhere}
+.bk-sum .del{color:var(--mp-danger);font-weight:600}
+.bk-sum .warn{color:var(--mp-warn-text);font-weight:600}
 .none{margin:24px 20px;text-align:center;color:var(--text2);font-size:14px}
 
 /* ---------- Detail ---------- */
@@ -362,7 +372,8 @@ const PANEL_HTML = `
       </div>
       <div class="scroll" id="rscroll"><div id="railList"></div></div>
       <div class="rfoot"><button class="btn tonal" data-act="new-device">
-        <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New device</button></div>
+        <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New device</button>
+        <button class="iconbtn" data-act="bk-open" aria-label="Backup and restore" title="Backup &amp; restore"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v4H4zM5 11v8h14v-8M10 15h4"/></svg></button></div>
     </section>
     <section class="screen" id="detailScreen" aria-label="Device detail">
       <header class="dhead" id="dhead"></header>
@@ -409,6 +420,8 @@ const P = {
   trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   swap:'<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   x:'<path d="M6 6l12 12M18 6L6 18"/>', alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
+  download:'<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
+  backup:'<path d="M4 7h16v4H4zM5 11v8h14v-8M10 15h4"/>',
   inbox:'<path d="M4 13l2-8h12l2 8M4 13v6h16v-6M4 13h5l1 2h4l1-2h5"/>', check:'<path d="M5 12l5 5 9-10"/>',
 };
 const domIcon = p => p.is_energy ? "energy" : p.domain;
@@ -1064,6 +1077,80 @@ function attachFoot(s){
   const n = s.picked.length;
   return `<button class="btn" data-act="sheet-close">Cancel</button><button class="btn primary" data-act="do-attach" ${(!n||S.busy)?"disabled":""}>${S.busy?"Adding…":n?`Add ${plural(n,"proxy").replace("proxys","proxies")}`:"Add proxies"}</button>`;
 }
+// Backup & restore: export downloads a JSON file; import previews it (dry run)
+// in the chosen mode before anything changes.
+const BK_MODES = {
+  merge: ["Add what&rsquo;s missing", "Adds the backup&rsquo;s devices and proxies that aren&rsquo;t here. Nothing here is changed or deleted."],
+  replace: ["Replace everything", "Makes Magnolia Proxy match the backup: updates the devices and proxies in both, adds the missing ones and <b>deletes those not in the backup</b>."],
+};
+function bkNames(items){
+  const names = items.map(x => x.name), max = 6;
+  return esc(names.slice(0, max).join(", ")) + (names.length > max ? ` and ${names.length - max} more` : "");
+}
+function bkLine(n, text, items, cls=""){
+  return n ? `<li><span class="${cls}">${text}</span><span class="who">${bkNames(items)}</span></li>` : "";
+}
+function bkPlural(n, w){ return plural(n, w).replace("proxys", "proxies"); }
+function bkChanges(r){
+  if (!r) return 0;
+  return ["add","update","remove"].reduce((a, k) => a + r.devices[k].length + r.proxies[k].length, 0);
+}
+function backupSheet(s, busy){
+  if (!s.preview) {
+    const body = `<section class="bk"><h3 class="fl">Export</h3>
+        <p>Download a JSON file with your virtual devices and proxies, including each proxy&rsquo;s entity ID, icon and energy total.</p>
+        <button class="btn" data-act="bk-export" ${busy?"disabled":""}>${svg(P.download)}${busy && s.exporting ? "Exporting…" : "Download backup"}</button></section>
+      <section class="bk"><h3 class="fl">Restore</h3>
+        <p>Choose a backup file. You&rsquo;ll see what it changes before anything is imported.</p>
+        <input type="file" id="bk-file" class="sr" accept=".json,application/json" data-bind="bk.file" tabindex="-1" aria-hidden="true">
+        <button class="btn" data-act="bk-pick" ${(busy||s.loading)?"disabled":""}>${s.loading ? "Reading…" : "Choose backup file…"}</button></section>
+      <p class="hint">Home Assistant&rsquo;s own backups (Settings &rarr; System &rarr; Backups) include Magnolia Proxy too.</p>`;
+    return { title:"Backup & restore", body, foot:`<button class="btn primary grow" data-act="sheet-close">Done</button>` };
+  }
+  const r = s.preview, d = r.devices, p = r.proxies, n = bkChanges(r);
+  const created = s.data && s.data.created ? new Date(s.data.created) : null;
+  let body = `<p><b>${esc(s.fileName)}</b>${created && !isNaN(created) ? `<br><span class="hint">Made ${esc(created.toLocaleString())}</span>` : ""}</p>
+    <fieldset${s.loading ? " disabled" : ""}><legend class="fl">How to import</legend>` +
+    Object.entries(BK_MODES).map(([v, [t, desc]]) => radio("bk-mode", v, s.mode === v, t, desc, "bk.mode")).join("") + `</fieldset>`;
+  body += `<h3 class="fl">What changes</h3><ul class="bk-sum">` +
+    bkLine(d.add.length, `Add ${plural(d.add.length, "device")}`, d.add) +
+    bkLine(p.add.length, `Add ${bkPlural(p.add.length, "proxy")}`, p.add) +
+    bkLine(d.update.length, `Update ${plural(d.update.length, "device")}`, d.update) +
+    bkLine(p.update.length, `Update ${bkPlural(p.update.length, "proxy")}`, p.update) +
+    bkLine(d.remove.length, `Delete ${plural(d.remove.length, "device")}`, d.remove, "del") +
+    bkLine(p.remove.length, `Delete ${bkPlural(p.remove.length, "proxy")}`, p.remove, "del") +
+    bkLine(d.keep.length + p.keep.length, `Already here, left as they are: ${[d.keep.length ? plural(d.keep.length, "device") : "", p.keep.length ? bkPlural(p.keep.length, "proxy") : ""].filter(Boolean).join(" and ")}`, [...d.keep, ...p.keep]) +
+    (n ? "" : `<li>Nothing to import: everything in the backup is already here.</li>`) + `</ul>`;
+  const warns = [];
+  if (r.missing_sources.length) warns.push(`<li><span class="warn">${bkPlural(r.missing_sources.length, "proxy")} use${r.missing_sources.length===1?"s":""} a source that isn&rsquo;t here</span><span class="who">They stay unavailable until it appears: ${esc(r.missing_sources.slice(0, 6).map(x => x.source_entity).join(", "))}${r.missing_sources.length > 6 ? " and more" : ""}</span></li>`);
+  if (r.id_conflicts.length) warns.push(`<li><span class="warn">${plural(r.id_conflicts.length, "entity ID")} already in use</span><span class="who">Those proxies get another ID: ${esc(r.id_conflicts.slice(0, 6).map(x => x.entity_id).join(", "))}${r.id_conflicts.length > 6 ? " and more" : ""}</span></li>`);
+  if (r.skipped.length) warns.push(`<li><span class="warn">${bkPlural(r.skipped.length, "proxy")} can&rsquo;t be imported</span><span class="who">${esc(r.skipped.slice(0, 6).map(x => `${x.name}: ${x.reason}`).join("; "))}</span></li>`);
+  if (warns.length) body += `<h3 class="fl">Check first</h3><ul class="bk-sum">${warns.join("")}</ul>`;
+  if (p.add.length) body += `<p class="hint">Added energy proxies continue the backup&rsquo;s totals. Existing ones keep their current totals.</p>`;
+  const del = d.remove.length + p.remove.length;
+  const foot = `<button class="btn" data-act="bk-back" ${busy?"disabled":""}>Back</button>` +
+    `<button class="btn ${del ? "danger solid" : "primary"}" data-act="bk-import" ${(busy||s.loading||!n)?"disabled":""}>${busy ? "Importing…" : !n ? "Nothing to import" : del ? `Import and delete ${del}` : "Import"}</button>`;
+  return { title:"Restore backup", body, foot };
+}
+async function bkPreview(){
+  const s = S.sheet; if (!s || s.type !== "backup" || !s.data) return;
+  s.loading = true; s.error = null; render();
+  try {
+    const r = await api("POST", "magnolia_proxy/import", { backup:s.data, mode:s.mode, dry_run:true });
+    if (S.sheet !== s) return;
+    s.preview = r;
+  } catch (e) {
+    if (S.sheet !== s) return;
+    s.error = errMsg(e); s.preview = null; s.data = null;
+  }
+  s.loading = false; render();
+}
+function bkDownload(name, text){
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type:"application/json" }));
+  a.download = name; a.style.display = "none"; root.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
 function renderSheet(){
   const root = $("#sheetRoot"), s = S.sheet;
   if (!s) { root.innerHTML = ""; return; }
@@ -1215,6 +1302,8 @@ function renderSheet(){
       body = `<p style="color:var(--text2)">Matched against <b style="color:var(--text)">${esc(s.targetName)}</b>.${open?` <span style="color:var(--mp-warn-text)">${plural(open,"proxy").replace("proxys","proxies")} need${open===1?"s":""} a choice.</span>`:""}</p><ul class="rp">${items}</ul>`;
       foot = `<button class="btn" data-act="rp-back">Back</button><button class="btn primary" data-act="rp-apply" ${(!changes||busy||retireBad||Object.values(s.badPick).some(Boolean))?"disabled":""}>${busy?"Applying…":changes?`Apply ${plural(changes,"change")}`:"Nothing to apply"}</button>`;
     }
+  } else if (s.type === "backup") {
+    ({ title, body, foot } = backupSheet(s, busy));
   }
   const err = s.error ? `<div class="serr" role="alert">${esc(s.error)}</div>` : "";
   root.innerHTML = `<div class="scrim" data-act="sheet-close"></div>
@@ -1374,6 +1463,32 @@ const ACT = {
       keep ? `Device deleted · ${plural(n,"proxy").replace("proxys","proxies")} moved to Unassigned` : "Device deleted", true);
     if (ok) { S.sheet = null; S.expanded = null; if (keep) S.sel = "unassigned"; else S.screen = "list"; render(); }
   },
+  "bk-open": () => openSheet({ type:"backup", mode:"merge", data:null, fileName:"", preview:null, loading:false }),
+  "bk-pick": () => { const f = $("#bk-file"); if (f) { f.value = ""; f.click(); } },
+  "bk-back": () => { const s = S.sheet; s.preview = null; s.data = null; s.error = null; render(); },
+  "bk-export": async () => {
+    const s = S.sheet; s.exporting = true;
+    const ok = await act(async () => {
+      const d = await api("GET", "magnolia_proxy/export");
+      bkDownload(`magnolia-proxy-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(d, null, 2) + "\n");
+    }, "Backup downloaded", true);
+    s.exporting = false; if (ok) render();
+  },
+  "bk-import": async () => {
+    const s = S.sheet; let res = null;
+    const ok = await act(async () => { res = await api("POST", "magnolia_proxy/import", { backup:s.data, mode:s.mode }); }, null, true);
+    if (!ok || !res) return;
+    const parts = [];
+    const nd = res.devices.add.length, np = res.proxies.add.length, ud = res.devices.update.length + res.proxies.update.length, rm = res.devices.remove.length + res.proxies.remove.length;
+    if (nd) parts.push(`${plural(nd, "device")} added`);
+    if (np) parts.push(`${bkPlural(np, "proxy")} added`);
+    if (ud) parts.push(`${ud} updated`);
+    if (rm) parts.push(`${rm} deleted`);
+    S.sheet = null;
+    if (res.not_added_to_ha && res.not_added_to_ha.length) S.error = `Add ${bkNames(res.not_added_to_ha)} under Settings → Devices & services → Discovered to finish the import.`;
+    if (!S.data.devices.some(x => x.id === S.sel)) normalizeSel();
+    render(); toast("Backup imported" + (parts.length ? ": " + parts.join(", ") : ""));
+  },
   "new-device": () => openSheet({ type:"new-device", name:"", area:"", areaTouched:false, mode:"empty", step:1, q:"", target:"", ents:[], takeName:true, takeIds:true, energy:"source", vname:"" }),
   "nd-next": () => {
     const s = S.sheet, real = (S.data.real_devices || []).find(r => r.id === s.target); if (!real) return;
@@ -1494,6 +1609,17 @@ function bind(path, el, type){
     case "comp.mode": S.comp.mode = v; render(); break;
     case "comp.hist": { const was = !!seamlessHist(); S.comp.hist = v; if (S.comp.takeover && was !== !!seamlessHist()) render(); else updateComp(); break; }
     case "nd.mode": S.sheet.mode = v; render(); break;
+    case "bk.mode": if (S.sheet.mode !== v) { S.sheet.mode = v; bkPreview(); } break;
+    case "bk.file": {
+      const f = el.files && el.files[0], s = S.sheet; if (!f || !s) break;
+      s.loading = true; s.error = null; render();
+      f.text().then(t => {
+        if (S.sheet !== s) return;
+        try { s.data = JSON.parse(t); } catch (_) { s.loading = false; s.error = "That file isn't valid JSON. Choose a Magnolia Proxy backup file."; render(); return; }
+        s.fileName = f.name; bkPreview();
+      }, () => { if (S.sheet !== s) return; s.loading = false; s.error = "Couldn't read that file."; render(); });
+      break;
+    }
     case "nd.target": S.sheet.target = v; render(); break;
     case "nd.q": {
       const s = S.sheet; s.q = v; s.closed = {};

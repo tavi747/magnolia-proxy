@@ -75,7 +75,7 @@ def _has_reading(hass: HomeAssistant, entity_id: str) -> bool:
     return value is not None and value == value and abs(value) != float("inf")
 
 
-async def _async_add_device_now(store: MagnoliaProxyStore, device: dict[str, Any]) -> bool:
+async def async_add_device_now(store: MagnoliaProxyStore, device: dict[str, Any]) -> bool:
     """Add a new virtual device to Home Assistant without a discovery prompt."""
     hass = store.hass
     try:
@@ -149,7 +149,7 @@ async def async_copy_device(
         trigger_discovery=False,
         area_id=area_id,
     )
-    added = await _async_add_device_now(store, device)
+    added = await async_add_device_now(store, device)
     if not added:
         await store.async_trigger_device_discovery(device["id"])
 
