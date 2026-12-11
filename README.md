@@ -53,3 +53,15 @@
 1. Copy `custom_components/magnolia_proxy` into your Home Assistant `config/custom_components/` directory.
 2. Restart Home Assistant.
 3. Go to **Settings → Devices & services → Add integration** and search for **Magnolia Proxy** to initialize the Magnolia Proxy Manager & Sidebar Panel.
+
+## Development
+
+Integration tests run against a real Home Assistant core (via `pytest-homeassistant-custom-component`, Python 3.13):
+
+```bash
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements_test.txt
+pytest
+```
+
+They also run on every pull request (`.github/workflows/tests.yml`). The panel can be tried without Home Assistant in `dev/simulator.html` (serve the repository root over HTTP).
