@@ -128,6 +128,29 @@ class MagnoliaStateView(_MagnoliaView):
             )
         source_entities.sort(key=lambda item: item["entity_id"])
 
+        # Every other entity ID a new proxy could clash with: registry entries
+        # without a state (disabled, or their integration isn't loaded) and
+        # states not offered as sources, e.g. the proxies themselves.
+        listed = {item["entity_id"] for item in source_entities}
+        taken_entity_ids = sorted(
+            {
+                e.entity_id
+                for e in ent_reg.entities.values()
+                if e.domain in SUPPORTED_DOMAINS
+            }
+            | {
+                state.entity_id
+                for state in self.hass.states.async_all()
+                if state.domain in SUPPORTED_DOMAINS
+            }
+            # A notify proxy's action takes its entity ID's name.
+            | {
+                f"notify.{name}"
+                for name in self.hass.services.async_services().get("notify", {})
+            }
+            - listed
+        )
+
         devices = self.store.list_devices()
         for dev in devices:
             proxies = []
@@ -193,6 +216,7 @@ class MagnoliaStateView(_MagnoliaView):
                     key=lambda a: a["name"].lower(),
                 ),
                 "source_entities": source_entities,
+                "taken_entity_ids": taken_entity_ids,
             }
         )
 
