@@ -744,7 +744,9 @@ function rowHtml(p, opts = {}){
 
 /* ---------- composer ---------- */
 const VALID_EID = /^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$/;
-const usedIds = () => new Set([...S.data.source_entities.map(s => s.entity_id), ...allProxies().map(p => p.entity_id)]);
+// Entity IDs a new proxy can't take: sources, proxies and every other existing
+// entity (or notify action) in the proxy domains, as the server reports them.
+const usedIds = () => new Set([...S.data.source_entities.map(s => s.entity_id), ...allProxies().map(p => p.entity_id), ...(S.data.taken_entity_ids || [])]);
 // Taking over the source's ID is moot when a seamless history entity already supplies the ID.
 function seamlessHist(){
   const c = S.comp; return c.mode === "history" ? (c.histItems||[]).find(h => h.entity_id === c.hist && h.seamless) : null;
