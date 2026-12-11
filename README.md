@@ -1,62 +1,230 @@
-# Magnolia Proxy (`magnolia_proxy`)
+# Magnolia Proxy
 
-**Magnolia Proxy** is a custom Home Assistant integration that lets you manage virtual proxy devices from a dedicated **Sidebar Panel**, while integrating natively into **Settings → Devices & services** just like Shelly or ESPHome:
+A Home Assistant custom integration that puts a **stand-in entity** (a *proxy*) in front of your real devices, so you can swap the hardware later without breaking your dashboards, automations or energy history.
 
-![Magnolia Proxy sidebar panel showing a virtual device and its proxies](docs/screenshots/panel.png)
+Each proxy mirrors one real entity (its *source*): it shows the source's state, and commands you send to the proxy go to the source. Proxies are grouped into **virtual devices**, which show up in **Settings → Devices & services** like any other device. Everything is managed from the **Magnolia Proxy** page in the sidebar.
 
-1. **Sidebar Setup & Manager Panel (`Magnolia Proxy`):**
-   - Create **Virtual Devices** (`POST /api/magnolia_proxy/devices`).
-   - Create domain-locked **Proxy Entities** (`switch`, `light`, `fan`, `cover`, `lock`, `siren`, `valve`, `notify` (a notify entity for `notify.send_message`, plus its own `notify.<proxy>` action taking `message`, `title`, `target` and `data` like `notify.mobile_app_<phone>`; the source can be a notify entity or an old-style notifier action such as `notify.mobile_app_<phone>`, and only the latter receives `target` and `data`), `device_tracker` (zone and GPS location, read-only), `binary_sensor` (on/off and device class, read-only), and `sensor` mirroring any source sensor, with delta-accumulating energy) attached to any Virtual Device (`POST /api/magnolia_proxy/proxies`).
-   - When the source is an energy sensor, choose where the new counter starts: **from 0**, **at the source's current reading**, or **continuing an old entity's recorded history** (`energy_start`). Continuing history starts at the old entity's last recorded value; if that entity ID is free and its recent statistics still exist (within the recorder's keep period, 10 days by default), the proxy takes over the entity ID so its Energy dashboard statistics continue without a gap.
-   - **Icon:** a new proxy copies the source's current icon (a custom icon on the source, if it has one) when it is created. It is a one-time copy, so you can change the proxy's icon afterwards in Home Assistant.
-   - **Take over the source's name and ID:** when creating a proxy, the panel can give it the source's name and entity ID (`entity_id`) while the source is renamed with a suffix such as `_source` (`rename_source`). Both IDs are filled in automatically and stay editable. Dashboards and automations that used the old ID then follow the proxy. The source must be in the entity registry (have a unique ID) to be renamed.
-   - **Source renames are followed:** if you change a source's entity ID in Home Assistant (e.g. **Settings → Entities**), every proxy using it switches to the new ID right away, and the change is kept after a restart. Energy proxies keep their totals.
-   - **Give the source the deleted proxy's ID:** when deleting a proxy, the panel offers to rename the source entity to the proxy's entity ID (`DELETE /api/magnolia_proxy/proxies/{id}?rename_source=1`), so dashboards and automations that used the proxy follow the source instead of breaking. This undoes a takeover; the option is pre-selected when the source's ID is the proxy's ID plus `_source`. The source must be in the entity registry to be renamed.
-   - **Proxy an existing device:** when adding a virtual device, choose **Proxy an existing device** to create a proxy for each of a real device's supported entities in one go (`POST /api/magnolia_proxy/devices` with `copy_from`). Options: take over the device's name (the real device is renamed "<name> Source"), take over the entities' names and IDs (sources are renamed with `_source`), and for energy sensors continue at the source's reading or start from 0. The new device is added to Home Assistant right away.
-   - **Move proxies between devices:** add unassigned proxies to a device from its page (**Add unassigned proxies**), drag a proxy onto a device in the sidebar, or use **Move to…** on a proxy (`PATCH /api/magnolia_proxy/proxies/{id}` with `virtual_device_id`, `null` to unassign). The proxy keeps its entity ID, history and energy total; only its Home Assistant device changes.
-   - **Delete a device but keep its entities:** deleting a virtual device offers **Keep entities**, which moves its proxies to Unassigned (keeping entity IDs, history and totals) and deletes only the device (`DELETE /api/magnolia_proxy/devices/{id}?keep_proxies=1`). **Delete** removes the device and its proxies.
-   - **Area:** choose a Home Assistant area when adding a virtual device (`area_id`); with **Proxy an existing device** it defaults to the real device's area. Afterwards, change it on the device's page in Home Assistant. The sidebar groups virtual devices by area; tap an area's heading to collapse it (the panel remembers it in that browser, shows the selected device's name on a collapsed heading, and opens every area while you search), and the Unassigned page groups its proxies by the area set on each entity. A virtual device's page groups its proxies by the real device their source entity belongs to; each group collapses, and the panel remembers collapsed groups in that browser.
-   - **Collapsible device list:** on a wide screen, hide the panel's device list with the button next to the title (or press `[`) to give the device page the full width; the button at the top left of the device page (or `[` again) brings it back. The panel remembers the choice in that browser.
-   - **Order proxies and pick the main entity:** a toggle at the top of a virtual device's proxy list switches between **Grouped** (by source device, as above) and **Manual**. In **Manual**, reorder the proxies with the arrow buttons or by dragging them up and down; the top proxy is the device's **main entity** and is highlighted. The order is saved on the device (`PATCH /api/magnolia_proxy/devices/{id}` with `proxy_order`, every proxy of the device once), and `main_proxy_id` in the device data names the main entity. Proxies added to the device later go to the end. The panel remembers the chosen view in that browser.
-   - **Rename a virtual device** from its page in the panel (`PATCH /api/magnolia_proxy/devices/{id}`). This also updates its Home Assistant device page and config entry title. Proxy entity IDs stay the same.
-   - **Backup & restore:** the button next to **New device** opens **Backup & restore**. **Download backup** saves a JSON file with every virtual device (name, model, area, proxy order) and proxy (name, source, device, entity ID, icon), plus the energy proxies' totals (`GET /api/magnolia_proxy/export`). **Choose backup file…** shows what the file would change before anything is imported (`POST /api/magnolia_proxy/import` with `backup`, `mode` and `dry_run`). **Add what's missing** (`merge`) adds the backup's devices and proxies that aren't there, matched by their IDs, and changes nothing else. **Replace everything** (`replace`) makes Magnolia Proxy match the backup: it updates the devices and proxies in both, adds the missing ones and deletes those not in the backup. Added proxies take back their entity IDs (if free) and energy totals; existing energy proxies keep their current totals. Proxies whose source doesn't exist yet are imported anyway and stay unavailable until it appears. Home Assistant's own backups (**Settings → System → Backups**) also include Magnolia Proxy.
-   - Run **Replace Device** directly from the sidebar with automatic matching and a conflict-resolution modal (`POST /api/magnolia_proxy/replace_device`).
-   - **Keep on/off states:** a replace reloads the device, so a switch, light or fan proxy comes back with the new source's state without an on→off change that automations could react to. When the old and new states differ, the replace offers to turn the new source on/off to match (`match_state`); when the old device no longer reports a state, it offers to turn the new source on.
-   - **Remove proxies the new device can't serve:** when a proxy has no match on the new device (e.g. the switch of a smart plug replaced by one that only meters power and energy), the replace offers to delete that proxy and rename its old source out of the way (`remove` in `POST /api/magnolia_proxy/replace_apply`, proxy ID → the source's new ID), so the old entity no longer shows on dashboards. The new ID defaults to the source's ID with `_old` (a taken-over `…_source` becomes `…_old`) and stays editable; empty deletes the proxy without renaming. The report lists the automations and scripts that used the removed IDs.
-   - **After a replace**, the panel shows each changed proxy's state before and after, the automations and scripts that use it, and those that still refer to the old device or its entities directly (a replace doesn't redirect those), with links to their editors.
-   - When the new device only has a switch (relays, smart plugs), a `light`, `fan`, `cover`, `lock`, `siren` or `valve` proxy can take it: the switch is wrapped in a Home Assistant "Show as" (`switch_as_x`) helper of the proxy's type, which becomes the source.
-2. **Native Home Assistant Discovery (`async_step_integration_discovery`):**
-   - Whenever you create a new Virtual Device in the sidebar panel, Magnolia Proxy triggers a native Home Assistant discovery flow (`SOURCE_INTEGRATION_DISCOVERY`).
-   - The new Virtual Device immediately appears under **Settings → Devices & services → Discovered** (and on the **Magnolia Proxy** integration card) with a **Configure / Add** button so you can add it as a standard integration config entry—just like discovering a new Shelly device.
-3. **Standard Integration & Device View:**
-   - Each added Virtual Device has its own config entry under **Magnolia Proxy** in **Settings → Devices & services**, showing its device page and proxy entities. Virtual devices are managed, and replaced, from the sidebar panel; there is no **Configure** dialog.
+<img src="docs/screenshots/panel.png" alt="The Magnolia Proxy page: the virtual devices on the left, the Desk Plug's three proxies on the right">
 
-## Screenshots
+## Why use it?
 
-| New proxy | Proxy an existing device | Replace device |
-| :---: | :---: | :---: |
-| <img src="docs/screenshots/new-proxy.png" alt="New proxy form with energy counter start options" width="300"> | <img src="docs/screenshots/proxy-existing-device.png" alt="Proxy an existing device with name, ID and energy options" width="300"> | <img src="docs/screenshots/replace-device.png" alt="Replace device matching proxies to the new device's entities" width="300"> |
-| Mirror any entity; energy sensors choose where the counter starts. | Proxy every entity of a real device in one go, taking over its name and IDs. | Each proxy is matched to the new device; pick one where there are several. |
+Say your desk lamp is plugged into a Shelly plug, and your dashboards and automations use `switch.desk_plug`. One day the plug dies and you replace it with a TP-Link. The new plug has new entity IDs, so every card and automation that used the old one breaks, and the Energy dashboard starts a new counter from zero.
 
-## Requirements
-- Home Assistant 2025.8.0 or newer.
-- The sidebar panel, REST API, and services are restricted to administrators.
+With Magnolia Proxy, your dashboards and automations use the **proxy** instead. When the hardware changes, you select **Replace device**, pick the new plug, and the proxy now follows it:
+
+- the proxy's **entity ID stays the same**, so nothing needs editing
+- its **history** carries on
+- an **energy counter keeps its running total**, so the Energy dashboard has no gap
+
+## Contents
+
+- [Installation](#installation)
+- [Setup](#setup)
+- [Virtual devices](#virtual-devices)
+- [Proxies](#proxies)
+- [Energy counters](#energy-counters)
+- [Replacing a device](#replacing-a-device)
+- [Organizing devices and proxies](#organizing-devices-and-proxies)
+- [Backup & restore](#backup--restore)
+- [Supported entity types](#supported-entity-types)
+- [Services and REST API](#services-and-rest-api)
+- [Development](#development)
 
 ## Installation
 
-### HACS (Custom Repository)
-1. Open **HACS → Integrations → ⋮ → Custom repositories**.
-2. Add `https://github.com/tavi747/magnolia-proxy` as **Integration**.
-3. Install **Magnolia Proxy** and restart Home Assistant.
+Requires Home Assistant 2025.8.0 or newer.
 
-### Manual Installation
-1. Copy `custom_components/magnolia_proxy` into your Home Assistant `config/custom_components/` directory.
-2. Restart Home Assistant.
-3. Go to **Settings → Devices & services → Add integration** and search for **Magnolia Proxy** to initialize the Magnolia Proxy Manager & Sidebar Panel.
+### HACS
+
+[![Open your Home Assistant instance and open this repository in HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=tavi747&repository=magnolia-proxy&category=integration)
+
+1. Select the button above. If it doesn't work for you, open **HACS**, go to the **⋮** menu and choose **Custom repositories**. Add `https://github.com/tavi747/magnolia-proxy` with the type **Integration**.
+2. Search for **Magnolia Proxy** in HACS and select **Download**.
+3. Restart Home Assistant.
+
+HACS tells you when a new release is available.
+
+### Manual
+
+Copy `custom_components/magnolia_proxy` into your Home Assistant `config/custom_components/` folder, then restart Home Assistant.
+
+## Setup
+
+1. Go to **Settings → Devices & services → Add integration** and search for **Magnolia Proxy**.
+2. Select **Submit**. This adds the **Magnolia Proxy** page to the sidebar.
+3. Open the page and create your first virtual device (see below).
+
+The page, the REST API and the services are available to administrators only.
+
+## Virtual devices
+
+A virtual device is a container for proxies, like a real device holds its entities. Select **New device** at the bottom of the sidebar. You can start in one of two ways.
+
+### Start with an empty device
+
+Give it a name and, if you like, an area. You then add proxies to it one at a time (see [Proxies](#proxies)).
+
+<img src="docs/screenshots/new-device.png" alt="The New virtual device form: Empty device, with the name Garage Meter and the area Garage" width="460">
+
+### Proxy an existing device
+
+This is the quickest way to get started: pick a real device, and Magnolia Proxy creates a proxy for each of its supported entities in one go. The area defaults to the real device's area.
+
+<img src="docs/screenshots/proxy-existing-device.png" alt="Proxying the Desk Meter: take over the device name, take over the entities' names and IDs, energy totals and the entities to proxy" width="460">
+
+The options on this screen:
+
+- **Take over the device name.** The virtual device gets the real device's name, and the real device is renamed with *Source* at the end (here *Desk Meter Source*).
+- **Take over the entities' names and IDs.** Each proxy gets its source's name and entity ID, and the source is renamed with `_source` at the end. For example, the proxy becomes `sensor.desk_energy` and the real sensor becomes `sensor.desk_energy_source`. Your existing dashboards and automations then use the proxies **without any editing**.
+- **Energy totals.** For energy sensors, choose whether the proxy's counter continues at the source's current reading, or starts from 0.
+- **Entities to proxy.** Untick any entity you don't need.
+
+### Added to Home Assistant automatically
+
+A new virtual device is added to Home Assistant right away, with its own entry under **Magnolia Proxy** in **Settings → Devices & services**. There you find its device page and its proxy entities, and you can put it in an area like any other device. If it ever isn't added, the device's page in the panel shows **Notify discovery**, which offers it again under **Settings → Devices & services → Discovered**.
+
+Virtual devices are managed, and replaced, from the sidebar page; the integration entry has no **Configure** dialog.
+
+## Proxies
+
+### Add a proxy
+
+On a virtual device's page, select **Add proxy**. Give the proxy a name and choose the entity it mirrors under **Mirror this entity**. The proxy's type is locked to the source's type: a light proxy can only ever follow lights.
+
+<img src="docs/screenshots/new-proxy-takeover.png" alt="The New proxy form for a light, with Take over the source's name and ID ticked" width="560">
+
+- **Take over the source's name and ID.** Tick this to give the proxy the source's name and entity ID, while the source is renamed with a suffix such as `_source`. Both IDs are filled in for you and you can change them. Dashboards and automations that used the old ID then follow the proxy. The source must have a unique ID (be in the entity registry) to be renamed.
+- **Entity ID.** Without the takeover, the proxy's entity ID is suggested from its name and device, and you can type your own.
+- **Icon.** A new proxy copies the source's current icon (its custom icon, if it has one). This is a one-time copy, so you can change the proxy's icon afterwards in Home Assistant.
+
+The **Preview** at the bottom tells you exactly what will happen before you select **Create proxy**.
+
+### Change, move or delete a proxy
+
+Select a proxy to open it. You can rename it, point it at another source of the same type (and unit), copy its entity ID, move it to another device, or delete it.
+
+<img src="docs/screenshots/proxy-details.png" alt="The Energy proxy opened, with its entity ID, name, source entity, and Save changes, Move to… and Delete">
+
+**Source renames are followed.** If you change a source's entity ID in Home Assistant (for example in **Settings → Entities**), every proxy that uses it switches to the new ID right away, and keeps it after a restart. Energy proxies keep their totals.
+
+**Deleting a proxy** offers **Give the source this proxy's entity ID**: the source is renamed to the proxy's ID, so dashboards and automations that used the proxy follow the source instead of breaking. This undoes a takeover. It is ticked for you when the source's ID is the proxy's ID plus `_source`. The source must be in the entity registry to be renamed.
+
+## Energy counters
+
+When a proxy mirrors an energy sensor (such as a plug's *kWh* reading), the proxy is its own counter: it adds up what the source consumes. That is what lets the total carry on across a hardware swap, even though the new device's own meter starts from 0.
+
+When you add an energy proxy, choose **where the counter starts**:
+
+- **From zero**: count only what the source consumes from now on.
+- **At the source's current reading**: start where the source is now.
+- **Continue a recorded history**: pick an old meter that Home Assistant's recorder still knows, even one whose device is long gone, and carry its total over. The counter starts at that meter's last recorded value.
+
+<img src="docs/screenshots/new-proxy.png" alt="Where does the counter start: Continue a recorded history, with sensor.old_desk_meter_energy chosen, which takes over its entity ID" width="560">
+
+If the old meter's entity ID is free and its recent statistics still exist (within the recorder's keep period, 10 days by default), the list marks it **Takes over entity ID**: the proxy takes that ID, so the Energy dashboard's statistics continue **without a gap**. Otherwise only the total is copied.
+
+## Replacing a device
+
+This is where Magnolia Proxy earns its keep. On a virtual device's page, select **Replace device**.
+
+**1. Pick the new device.** Devices are grouped by area, and you can search by device, area or entity.
+
+<img src="docs/screenshots/replace-pick.png" alt="Replace device: picking the Shelly Pro 4PM from the devices grouped by area" width="460">
+
+**2. Check the matches.** Each proxy is matched to an equivalent entity on the new device, by type and unit. Most are matched for you (**Auto-matched**); where the new device has several that fit, such as a 4-channel relay, you pick one (**Pick one**). **Keep current source** leaves a proxy as it is.
+
+<img src="docs/screenshots/replace-device.png" alt="Replace device: Relay and Power each need a choice between the Pro 4PM's channels" width="460">
+
+Depending on the devices, the replace also offers:
+
+- **Energy totals.** For each energy proxy: continue the running total (the default), restart at 0, or start at the new meter's reading.
+- **Keep on/off states.** A replace reloads the device, and a switch, light or fan proxy comes back with the new source's state, without an on → off change that automations could react to. When the old and new states differ, you can turn the new source on or off to match. When the old device no longer reports a state, you can turn the new source on.
+- **Switches as lights, fans and more.** When the new device only has a switch (relays, smart plugs), a light, fan, cover, lock, siren or valve proxy can still follow it: the switch is wrapped in a Home Assistant **Show as** (`switch_as_x`) helper of the proxy's type, which becomes the source.
+- **Remove proxies the new device can't serve.** When a proxy has no match (for example the switch of a smart plug replaced by one that only meters power), you can delete that proxy and rename its old source out of the way, so the old entity no longer shows on dashboards. The new ID defaults to the source's ID with `_old` (a taken-over `…_source` becomes `…_old`), and you can change it; leave it empty to delete the proxy without renaming the source.
+
+**3. Review what changed.** The panel shows each proxy's state before and after, and the automations and scripts that use it, with links to their editors. At the top, **Still uses the old device** lists the automations and scripts that refer to the old device or its entities directly: a replace can't redirect those, so point them at the proxy instead.
+
+<img src="docs/screenshots/replace-done.png" alt="Replace done: two automations still use the old device; Relay, Power and Energy are OK, with the automations and scripts that use them" width="460">
+
+## Organizing devices and proxies
+
+**Areas.** The sidebar groups virtual devices by area. Select an area's heading to collapse it: the panel remembers this in your browser, shows the selected device's name on a collapsed heading, and opens every area while you search. On a device's page, proxies are grouped by the real device their source belongs to, and each group collapses too.
+
+**Order and main entity.** The **Grouped / Manual** switch above a device's proxies changes the view. In **Manual**, reorder the proxies with the arrows or by dragging them. The top proxy is the device's **main entity**, marked *Main*. Proxies added later go to the end. The panel remembers the view you chose.
+
+<img src="docs/screenshots/manual-order.png" alt="Manual order: Relay is at the top, marked Main, with arrows to reorder">
+
+**Unassigned proxies.** A proxy doesn't have to belong to a device. Unassigned proxies have their own page, grouped by the area set on each entity.
+
+<img src="docs/screenshots/unassigned.png" alt="The Unassigned page: Hallway Motion in the Living Room, Garden Valve with no area">
+
+**Moving proxies.** There are three ways to move a proxy to another device:
+
+- drag it onto a device in the sidebar
+- open it and select **Move to…**
+- on a device's page, select **Add unassigned proxies**
+
+A moved proxy keeps its entity ID, history and energy total; only its Home Assistant device changes.
+
+<img src="docs/screenshots/move-proxy.png" alt="Move Relay: to Veioza Birou or to Unassigned" width="460">
+
+**Renaming a device** (**Rename** on its page) also updates its Home Assistant device page and integration entry. Proxy entity IDs stay the same.
+
+**Deleting a device** asks what happens to its proxies. **Keep entities** deletes only the device: its proxies move to Unassigned and keep their entity IDs, history and totals. **Delete** removes the device and its proxies.
+
+<img src="docs/screenshots/delete-device.png" alt="Delete this device? with Cancel, Keep entities and Delete" width="460">
+
+**More room.** On a wide screen, hide the device list with the button next to the title (or press `[`) to give the device page the full width. The button at the top left of the page, or `[` again, brings it back. Press `/` to search devices and proxies.
+
+## Backup & restore
+
+The button next to **New device** opens **Backup & restore**.
+
+<img src="docs/screenshots/backup.png" alt="Backup & restore: Download backup and Choose backup file…" width="460">
+
+- **Download backup** saves a JSON file with every virtual device (name, model, area, proxy order) and proxy (name, source, device, entity ID, icon), plus the energy proxies' totals.
+- **Choose backup file…** first shows what the file would change; nothing is imported until you confirm. Then choose:
+  - **Add what's missing**: adds the backup's devices and proxies that aren't there (matched by their IDs) and changes nothing else.
+  - **Replace everything**: makes Magnolia Proxy match the backup. It updates the devices and proxies that are in both, adds the missing ones and deletes those not in the backup.
+
+Added proxies take back their entity IDs (if free) and their energy totals; existing energy proxies keep their current totals. A proxy whose source doesn't exist yet is imported anyway and stays unavailable until the source appears.
+
+Home Assistant's own backups (**Settings → System → Backups**) include Magnolia Proxy too.
+
+## Supported entity types
+
+| Proxy type | What it does |
+|---|---|
+| `switch`, `light`, `fan`, `cover`, `lock`, `siren`, `valve` | Shows the source's state, and sends your commands to it. |
+| `sensor` | Mirrors any sensor. An energy sensor becomes a counter of its own (see [Energy counters](#energy-counters)). |
+| `binary_sensor` | On/off and device class. Read-only. |
+| `device_tracker` | Zone and GPS location. Read-only. |
+| `notify` | A notify entity for `notify.send_message`, plus its own `notify.<proxy>` action that takes `message`, `title`, `target` and `data`, like `notify.mobile_app_<phone>`. The source can be a notify entity, or an old-style notifier action such as `notify.mobile_app_<phone>`; only the latter receives `target` and `data`. |
+
+## Services and REST API
+
+Everything the panel does goes through a REST API under `/api/magnolia_proxy/`, for administrators only. You can use it from scripts too.
+
+| What | Request |
+|---|---|
+| Panel state | `GET /api/magnolia_proxy/state` |
+| Create a virtual device | `POST /api/magnolia_proxy/devices` (`name`, `model`, `area_id`) |
+| Proxy an existing device | `POST /api/magnolia_proxy/devices` with `copy_from` |
+| Rename a device, set its proxy order | `PATCH /api/magnolia_proxy/devices/{id}` (`name`, `proxy_order`: every proxy of the device once; `main_proxy_id` in the device data names the main entity) |
+| Delete a device | `DELETE /api/magnolia_proxy/devices/{id}`; add `?keep_proxies=1` to keep its proxies as unassigned |
+| Create a proxy | `POST /api/magnolia_proxy/proxies` (`name`, `source_entity`, `virtual_device_id`, `entity_id`, `rename_source`, `energy_start`) |
+| Change or move a proxy | `PATCH /api/magnolia_proxy/proxies/{id}` (`virtual_device_id`: `null` to unassign) |
+| Delete a proxy | `DELETE /api/magnolia_proxy/proxies/{id}`; add `?rename_source=1` to give the source the proxy's ID |
+| Replace a device | `POST /api/magnolia_proxy/replace_plan` (`virtual_device_id`, `target_device_id`: plan the matches), then `POST /api/magnolia_proxy/replace_apply` (`match_state`, `remove`: proxy ID → the old source's new ID) |
+| Recorded energy meters to continue | `GET /api/magnolia_proxy/energy_history?unit=kWh` |
+| Backup | `GET /api/magnolia_proxy/export` |
+| Restore | `POST /api/magnolia_proxy/import` (`backup`, `mode`: `merge` or `replace`, `dry_run`) |
+
+Two actions are also available in automations and scripts: **Magnolia Proxy: Create Device** (`magnolia_proxy.create_device`) and **Magnolia Proxy: Replace Device** (`magnolia_proxy.replace_device`, with optional explicit mappings from proxy to new entity).
 
 ## Development
 
-Integration tests run against a real Home Assistant core (via `pytest-homeassistant-custom-component`, Python 3.13):
+Integration tests run against a real Home Assistant core (with `pytest-homeassistant-custom-component`, Python 3.13):
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
@@ -64,4 +232,8 @@ pip install -r requirements_test.txt
 pytest
 ```
 
-They also run on every pull request (`.github/workflows/tests.yml`). The panel can be tried without Home Assistant in `dev/simulator.html` (serve the repository root over HTTP).
+They also run on every pull request (`.github/workflows/tests.yml`).
+
+You can try the panel without Home Assistant: serve the repository root over HTTP (for example `python3 -m http.server`) and open `dev/simulator.html`. It runs on mock data kept in memory.
+
+The README's screenshots are taken from that simulator: `node scripts/readme_screenshots.mjs` (needs Playwright with Chromium) saves them into `docs/screenshots/`.
