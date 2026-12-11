@@ -433,7 +433,7 @@ function loadFolded(){ try { return new Set(JSON.parse(localStorage.getItem(FOLD
 const S = {
   data:null, loading:true, loadErr:null, sel:null, screen:"list", expanded:null, q:"", error:null, busy:false,
   edit:{}, fresh:null,
-  comp:{open:false,name:"",nameTouched:false,source:"",srcText:"",takeover:false,eid:"",eidTouched:false,ren:"",renTouched:false,mode:"zero",hist:"",histItems:null,histUnit:null,histLoading:false,histErr:null},
+  comp:{open:false,name:"",nameTouched:false,source:"",srcText:"",takeover:false,eid:"",eidTouched:false,pid:"",pidTouched:false,ren:"",renTouched:false,mode:"zero",hist:"",histItems:null,histUnit:null,histLoading:false,histErr:null},
   sheet:null, fail:false, sig:"", simOpen:false,
   folded:loadFolded(), view:loadView(), rail:loadRail(), areasFolded:loadAreasFolded(),
 };
@@ -772,6 +772,16 @@ function idChecks(src){
     out.eid = eid === src.entity_id ? "That is the source's ID. Give the source a new ID below to free it." : "Already in use.";
   return out;
 }
+// The proxy's own entity ID when it doesn't take over the source's: suggested
+// from its name and device until edited.
+function pidCheck(src){
+  const c = S.comp, pid = c.pid.trim().toLowerCase();
+  if (!c.pidTouched) return "";
+  if (!(VALID_EID.test(pid) && pid.split(".")[0] === src.domain)) return `Use a valid ${src.domain}.object_id.`;
+  if (usedIds().has(pid)) return "Already in use.";
+  return "";
+}
+const pidHint = src => { const k = pidCheck(src); return k ? `<span class="bad">${esc(k)}</span>` : S.comp.pidTouched ? "The proxy gets this entity ID. Clear it to use the suggestion." : "Suggested from the name and device. Edit it to choose your own."; };
 function idHints(src){
   const k = idChecks(src), bad = t => `<span class="bad">${esc(t)}</span>`;
   return {
@@ -789,7 +799,9 @@ function compInfo(g){
   if (src.is_energy && c.mode === "history") hist = (c.histItems||[]).find(h => h.entity_id === c.hist) || null;
   info.hist = hist;
   info.takeover = takeoverOn();
-  info.eid = (hist && hist.seamless) ? hist.entity_id : info.takeover ? (c.eid.trim().toLowerCase() || `${src.domain}.…`) : `${src.domain}.${slug(c.name) || "name"}${devName ? "_" + slug(devName) : ""}`;
+  info.defEid = `${src.domain}.${slug(c.name) || "name"}${devName ? "_" + slug(devName) : ""}`;
+  info.ownId = !(hist && hist.seamless) && !info.takeover;
+  info.eid = (hist && hist.seamless) ? hist.entity_id : info.takeover ? (c.eid.trim().toLowerCase() || `${src.domain}.…`) : c.pidTouched ? c.pid.trim().toLowerCase() : info.defEid;
   const name = !!c.name.trim();
   if (!src.is_energy) info.text = `Mirrors ${src.entity_id} (${src.state}${u?" "+u:""}). Changes follow the source.`;
   else if (c.mode === "zero") info.text = `Counter starts at 0 ${u} and counts the increase of ${src.entity_id} from now.`;
@@ -800,7 +812,7 @@ function compInfo(g){
     const k = idChecks(src), ren = c.ren.trim().toLowerCase();
     if (ren && !k.ren) info.text += ` The source is renamed to ${ren}.`;
     info.idErr = !!(k.eid || k.ren);
-  }
+  } else if (info.ownId) info.idErr = !!pidCheck(src);
   info.ready = name && !info.idErr && (!src.is_energy || c.mode !== "history" || !!hist);
   return info;
 }
@@ -823,6 +835,8 @@ function composerHtml(g){
         const ih = idHints(src);
         h += `<div class="nest"><div class="field"><label class="l" for="cp-eid">Proxy entity ID</label><input class="in mono" id="cp-eid" data-bind="comp.eid" value="${esc(c.eid)}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${esc(src.entity_id)}"><p class="hint" id="cp-eid-hint">${ih.eid}</p></div>
           <div class="field"><label class="l" for="cp-ren">Source entity ID after rename</label><input class="in mono" id="cp-ren" data-bind="comp.ren" value="${esc(c.ren)}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${esc(src.entity_id)}_source"><p class="hint" id="cp-ren-hint">${ih.ren}</p></div></div>`;
+      } else {
+        h += `<div class="field"><label class="l" for="cp-pid">Entity ID</label><input class="in mono" id="cp-pid" data-bind="comp.pid" value="${esc(c.pidTouched ? c.pid : info.defEid)}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${esc(info.defEid)}"><p class="hint" id="cp-pid-hint">${pidHint(src)}</p></div>`;
       }
     }
   }
@@ -849,6 +863,12 @@ function updateComp(){
   const pv = $("#cp-prev"); if (pv) pv.innerHTML = previewHtml(info);
   const go = $("#cp-go"); if (go) go.disabled = !(info.ready && !S.busy);
   if (info.takeover && info.src) { const ih = idHints(info.src), a = $("#cp-eid-hint"), b = $("#cp-ren-hint"); if (a) a.innerHTML = ih.eid; if (b) b.innerHTML = ih.ren; }
+  if (info.ownId && info.src) {
+    const f = $("#cp-pid"), hn = $("#cp-pid-hint");
+    // Leave a field the user is clearing empty; the placeholder shows the suggestion.
+    if (f) { if (!S.comp.pidTouched && f.value !== info.defEid && root.activeElement !== f) f.value = info.defEid; f.placeholder = info.defEid; }
+    if (hn) hn.innerHTML = pidHint(info.src);
+  }
 }
 async function loadHist(){
   const c = S.comp, src = srcMap()[c.source];
@@ -1287,7 +1307,7 @@ function goBack(){
   setTimeout(() => { const b = root.querySelector('.dev[aria-current="true"]'); b && b.focus({preventScroll:true}); }, 340);
 }
 function openComp(){
-  S.comp = { open:true, name:"", nameTouched:false, source:"", srcText:"", takeover:false, eid:"", eidTouched:false, ren:"", renTouched:false, mode:"zero", hist:"", histItems:null, histUnit:null, histLoading:false, histErr:null };
+  S.comp = { open:true, name:"", nameTouched:false, source:"", srcText:"", takeover:false, eid:"", eidTouched:false, pid:"", pidTouched:false, ren:"", renTouched:false, mode:"zero", hist:"", histItems:null, histUnit:null, histLoading:false, histErr:null };
   S.expanded = null; render();
   setTimeout(() => { const n = $("#cp-name"); if (n) { n.focus({preventScroll:true}); n.scrollIntoView({block:"center", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto":"smooth"}); } }, 40);
 }
@@ -1391,6 +1411,7 @@ const ACT = {
     const body = { name:c.name.trim(), source_entity:c.source, virtual_device_id: g.un ? null : g.id };
     if (src.is_energy) body.energy_start = c.mode === "history" ? { mode:"history", entity_id:c.hist } : { mode:c.mode };
     if (info.takeover) { body.entity_id = c.eid.trim().toLowerCase(); if (c.ren.trim()) body.rename_source = c.ren.trim().toLowerCase(); }
+    else if (info.ownId && c.pidTouched) body.entity_id = c.pid.trim().toLowerCase();
     const ok = await act(() => api("POST", "magnolia_proxy/proxies", body), "Proxy created");
     if (ok) { S.comp.open = false; render(); }
   },
@@ -1459,6 +1480,7 @@ function bind(path, el, type){
       render(); break;
     }
     case "comp.eid": S.comp.eid = v; S.comp.eidTouched = true; updateComp(); break;
+    case "comp.pid": { const c = S.comp, t = v.trim().toLowerCase(), def = compInfo(group()).defEid; c.pid = v; c.pidTouched = t !== "" && t !== def; updateComp(); break; }
     case "comp.ren": S.comp.ren = v; S.comp.renTouched = true; updateComp(); break;
     case "comp.source": {
       const c = S.comp, t = v.trim().toLowerCase(), valid = srcMap()[t] ? t : "";
@@ -1535,7 +1557,7 @@ function bind(path, el, type){
     case "rn.name": { S.sheet.name = v; const b = $('[data-act="do-rename-device"]'); if (b) b.disabled = !v.trim() || v.trim() === S.sheet.orig || S.busy; break; }
   }
 }
-const TEXTUAL = new Set(["q","rp.q","at.q","nd.q","nd.vname","edit.name","edit.source","comp.name","comp.source","comp.eid","comp.ren","rp.pick","rp.retireId","nd.name","rn.name"]);
+const TEXTUAL = new Set(["q","rp.q","at.q","nd.q","nd.vname","edit.name","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","rp.retireId","nd.name","rn.name"]);
 root.addEventListener("input", e => {
   const b = e.target.dataset && e.target.dataset.bind; if (b && TEXTUAL.has(b)) bind(b, e.target, "input");
   const sid = e.target.dataset && e.target.dataset.sug;
