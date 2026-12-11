@@ -22,7 +22,7 @@ from .device_mapping import (
 from . import replace_report
 from .device_copy import async_copy_device
 from .energy_history import async_list_energy_history, recorder_available
-from .storage import MagnoliaProxyStore, is_energy_entity
+from .storage import MagnoliaProxyStore, is_energy_entity, legacy_notify_actions
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -109,6 +109,21 @@ class MagnoliaStateView(_MagnoliaView):
                     "is_energy": is_energy_entity(self.hass, state.entity_id),
                     # Only registry entities (with a unique ID) can be renamed.
                     "renamable": reg_entry is not None,
+                }
+            )
+        # Old-style notifiers (notify.mobile_app_<phone>, ...) are actions, not
+        # entities; notify proxies can use them as sources too.
+        for action in legacy_notify_actions(self.hass):
+            source_entities.append(
+                {
+                    "entity_id": action,
+                    "domain": "notify",
+                    "name": f"{action.split('.', 1)[1]} (notify action)",
+                    "state": "action",
+                    "device_class": None,
+                    "unit_of_measurement": None,
+                    "is_energy": False,
+                    "renamable": False,
                 }
             )
         source_entities.sort(key=lambda item: item["entity_id"])

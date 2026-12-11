@@ -58,6 +58,44 @@ def is_proxy_entity(hass: HomeAssistant, entity_id: str) -> bool:
     return reg_entry is not None and reg_entry.platform == DOMAIN
 
 
+# Notify actions that belong to notify entities rather than to one notifier.
+NOTIFY_ENTITY_ACTIONS = {"send_message"}
+# hass.data[DOMAIN] key: names of the notify actions notify proxies registered.
+NOTIFY_PROXY_ACTIONS = "notify_actions"
+
+
+def proxy_notify_actions(hass: HomeAssistant) -> set[str]:
+    """Return the notify actions registered by notify proxies."""
+    return hass.data.setdefault(DOMAIN, {}).setdefault(NOTIFY_PROXY_ACTIONS, set())
+
+
+def legacy_notify_action(hass: HomeAssistant, entity_id: str | None) -> str | None:
+    """Return the action name if entity_id names an old-style notifier.
+
+    Old-style notifiers (e.g. notify.mobile_app_<phone>) are notify actions,
+    not entities; a notify proxy can take one as its source by that name.
+    """
+    domain, _, name = (entity_id or "").partition(".")
+    if (
+        domain != "notify"
+        or not name
+        or name in NOTIFY_ENTITY_ACTIONS
+        or name in proxy_notify_actions(hass)
+        or hass.states.get(entity_id) is not None
+    ):
+        return None
+    return name if hass.services.has_service("notify", name) else None
+
+
+def legacy_notify_actions(hass: HomeAssistant) -> list[str]:
+    """Return the entity-style IDs (notify.<name>) of all old-style notifiers."""
+    return sorted(
+        f"notify.{name}"
+        for name in hass.services.async_services().get("notify", {})
+        if legacy_notify_action(hass, f"notify.{name}")
+    )
+
+
 def validate_source_entity(
     hass: HomeAssistant, entity_id: str, locked_domain: str | None = None
 ) -> str:
@@ -74,6 +112,7 @@ def validate_source_entity(
     if (
         hass.states.get(entity_id) is None
         and er.async_get(hass).async_get(entity_id) is None
+        and legacy_notify_action(hass, entity_id) is None
     ):
         raise ValueError(f"Unknown source entity: {entity_id}")
     return domain
@@ -702,9 +741,13 @@ class MagnoliaProxyStore:
         ent_reg = er.async_get(self.hass)
 
         def in_use(candidate: str) -> bool:
+            # A notify proxy also registers an action named after its entity
+            # ID, so that name must not be taken by another notify action.
+            domain, _, name = candidate.partition(".")
             return (
                 ent_reg.async_get(candidate) is not None
                 or self.hass.states.get(candidate) is not None
+                or (domain == "notify" and self.hass.services.has_service(domain, name))
             )
 
         def check_format(candidate: str, what: str) -> None:
