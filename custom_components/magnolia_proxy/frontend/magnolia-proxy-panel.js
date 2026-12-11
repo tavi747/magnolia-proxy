@@ -221,7 +221,7 @@ legend{padding:0}
 .sechead h3{margin:0;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--text2)}
 .sechead .count{background:var(--mp-soft2);color:var(--accent)}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;font-size:13px;font-weight:600;background:var(--mp-soft);color:var(--text2);font-variant-numeric:tabular-nums;white-space:nowrap;max-width:46vw;overflow:hidden;text-overflow:ellipsis}
-.chip[data-st="on"],.chip[data-st="open"],.chip[data-st="opening"],.chip[data-st="closing"]{background:rgba(46,139,87,.16);color:var(--mp-ok-text)}
+.chip[data-st="on"],.chip[data-st="home"],.chip[data-st="open"],.chip[data-st="opening"],.chip[data-st="closing"]{background:rgba(46,139,87,.16);color:var(--mp-ok-text)}
 .chip[data-st="unavailable"],.chip[data-st="unknown"]{background:rgba(201,138,11,.18);color:var(--mp-warn-text)}
 button.chip{border:0;min-height:36px}
 .rows{list-style:none;margin:0 0 14px;padding:0;background:var(--surface);border:1px solid var(--line);border-radius:18px;overflow:hidden}
@@ -400,6 +400,8 @@ const P = {
   lock:'<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
   siren:'<path d="M7 18v-6a5 5 0 0 1 10 0v6M5 21h14v-3H5zM12 3v1M4.2 6.2l.7.7M19.8 6.2l-.7.7"/>',
   valve:'<path d="M3 9v6M21 9v6M3 12h6M15 12h6M9 9l6 6V9l-6 6zM12 12V6M9 6h6"/>',
+  notify:'<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/>',
+  device_tracker:'<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
   energy:'<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
   rail:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M13.5 10l2 2-2 2"/>',
   chev:'<path d="M9 6l6 6-6 6"/>', up:'<path d="M6 15l6-6 6 6"/>', down:'<path d="M6 9l6 6 6-6"/>', back:'<path d="M15 6l-6 6 6 6"/>', plus:'<path d="M12 5v14M5 12h14"/>',
@@ -455,15 +457,17 @@ function allProxies(){ return S.data ? [...S.data.devices.flatMap(d=>d.proxies),
 function findProxy(id){ return allProxies().find(p => p.id === id); }
 function status(proxies){
   if (!proxies.length) return "empty";
-  return proxies.some(p => ["unavailable","unknown"].includes(p.live_state)) ? "warn" : "ok";
+  return proxies.some(p => p.live_state === "unavailable" || (p.live_state === "unknown" && p.domain !== "notify")) ? "warn" : "ok";
 }
 const statusLabel = s => ({ok:"All sources available",warn:"A source is unavailable",empty:"No proxies"}[s]);
 function liveText(p){
   const st = p.live_state;
+  // A notify entity's state is when it last sent a message; "unknown" means none yet.
+  if (p.domain === "notify" && st !== "unavailable") { const t = Date.parse(st); return Number.isFinite(t) ? "sent " + ago(t/1000) : "ready"; }
   if (p.domain === "sensor") return p.is_energy ? `${fmtNum(st)}${p.unit_of_measurement?" "+p.unit_of_measurement:""}` : `${st}${p.unit_of_measurement?" "+p.unit_of_measurement:""}`;
   return st;
 }
-const liveSt = p => p.domain==="sensor" ? (["unavailable","unknown"].includes(p.live_state)?p.live_state:"num") : p.live_state;
+const liveSt = p => p.domain==="notify" && p.live_state!=="unavailable" ? "idle" : p.domain==="sensor" ? (["unavailable","unknown"].includes(p.live_state)?p.live_state:"num") : p.live_state;
 function matches(p, q){ q=q.toLowerCase(); return p.name.toLowerCase().includes(q) || p.entity_id.toLowerCase().includes(q) || p.source_entity.toLowerCase().includes(q); }
 function hl(text, q){
   if (!q) return esc(text);
