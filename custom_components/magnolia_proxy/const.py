@@ -42,6 +42,8 @@ PROXY_PLATFORMS: list[Platform] = [
     Platform.LOCK,
     Platform.SIREN,
     Platform.VALVE,
+    Platform.NOTIFY,
+    Platform.DEVICE_TRACKER,
 ]
 SUPPORTED_PLATFORMS: list[Platform] = [
     Platform.BUTTON,
