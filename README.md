@@ -2,6 +2,8 @@
 
 **Magnolia Proxy** is a custom Home Assistant integration that lets you manage virtual proxy devices from a dedicated **Sidebar Panel**, while integrating natively into **Settings → Devices & services** just like Shelly or ESPHome:
 
+![Magnolia Proxy sidebar panel showing a virtual device and its proxies](docs/screenshots/panel.png)
+
 1. **Sidebar Setup & Manager Panel (`Magnolia Proxy`):**
    - Create **Virtual Devices** (`POST /api/magnolia_proxy/devices`).
    - Create domain-locked **Proxy Entities** (`switch`, `light`, `fan`, `cover`, `lock`, `siren`, `valve`, `notify` (a notify entity for `notify.send_message`, plus its own `notify.<proxy>` action taking `message`, `title`, `target` and `data` like `notify.mobile_app_<phone>`; the source can be a notify entity or an old-style notifier action such as `notify.mobile_app_<phone>`, and only the latter receives `target` and `data`), `device_tracker` (zone and GPS location, read-only), `binary_sensor` (on/off and device class, read-only), and `sensor` mirroring any source sensor, with delta-accumulating energy) attached to any Virtual Device (`POST /api/magnolia_proxy/proxies`).
@@ -27,6 +29,13 @@
    - The new Virtual Device immediately appears under **Settings → Devices & services → Discovered** (and on the **Magnolia Proxy** integration card) with a **Configure / Add** button so you can add it as a standard integration config entry—just like discovering a new Shelly device.
 3. **Standard Integration & Device View:**
    - Each added Virtual Device has its own config entry under **Magnolia Proxy** in **Settings → Devices & services**, showing its device page and proxy entities. Virtual devices are managed, and replaced, from the sidebar panel; there is no **Configure** dialog.
+
+## Screenshots
+
+| New proxy | Proxy an existing device | Replace device |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/new-proxy.png" alt="New proxy form with energy counter start options" width="300"> | <img src="docs/screenshots/proxy-existing-device.png" alt="Proxy an existing device with name, ID and energy options" width="300"> | <img src="docs/screenshots/replace-device.png" alt="Replace device matching proxies to the new device's entities" width="300"> |
+| Mirror any entity; energy sensors choose where the counter starts. | Proxy every entity of a real device in one go, taking over its name and IDs. | Each proxy is matched to the new device; pick one where there are several. |
 
 ## Requirements
 - Home Assistant 2025.8.0 or newer.
