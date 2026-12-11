@@ -20,6 +20,7 @@ from .device_mapping import (
     plan_device_replacement,
 )
 from . import replace_report
+from .backup import IMPORT_MODES, async_export_backup, async_import_backup
 from .device_copy import async_copy_device
 from .energy_history import async_list_energy_history, recorder_available
 from .storage import MagnoliaProxyStore, is_energy_entity, legacy_notify_actions
@@ -37,6 +38,8 @@ def async_register_api(hass: HomeAssistant, store: MagnoliaProxyStore) -> None:
     hass.http.register_view(MagnoliaProxyDetailView(hass, store))
     hass.http.register_view(MagnoliaReplacePlanView(hass, store))
     hass.http.register_view(MagnoliaReplaceApplyView(hass, store))
+    hass.http.register_view(MagnoliaExportView(hass, store))
+    hass.http.register_view(MagnoliaImportView(hass, store))
 
 
 class _BadRequest(Exception):
@@ -540,3 +543,42 @@ class MagnoliaReplaceApplyView(_MagnoliaView):
         )
         report["removed"] = removed
         return self.json({"applied": True, "rejected": rejected, "report": report})
+
+
+class MagnoliaExportView(_MagnoliaView):
+    """Return the configuration as a JSON backup document."""
+
+    url = "/api/magnolia_proxy/export"
+    name = "api:magnolia_proxy:export"
+
+    async def get(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        return self.json(await async_export_backup(self.store))
+
+
+class MagnoliaImportView(_MagnoliaView):
+    """Import a backup document (merge or replace), or preview it (dry_run)."""
+
+    url = "/api/magnolia_proxy/import"
+    name = "api:magnolia_proxy:import"
+
+    async def post(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        try:
+            body = await self._read_body(request)
+            mode = self._str_field(body, "mode", "merge") or "merge"
+            if mode not in IMPORT_MODES:
+                raise _BadRequest(f"'mode' must be one of: {', '.join(IMPORT_MODES)}")
+            dry_run = body.get("dry_run", False)
+            if not isinstance(dry_run, bool):
+                raise _BadRequest("'dry_run' must be true or false")
+            if "backup" not in body:
+                raise _BadRequest("Provide the backup document in 'backup'")
+            result = await async_import_backup(
+                self.store, body["backup"], mode=mode, dry_run=dry_run
+            )
+        except (_BadRequest, ValueError) as exc:
+            return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)
+        return self.json({"dry_run": dry_run, **result})

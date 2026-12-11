@@ -440,6 +440,42 @@ async function callApi(method, path, body) {
     });
     return { applied: true, rejected, report: { proxies, old_device: [...old.values()], removed } };
   }
+  if (method === "GET" && path === "magnolia_proxy/export") {
+    // Mirrors backup.async_export_backup.
+    const devName = (p) => db.devices[p.virtual_device_id]?.name;
+    return { format: "magnolia_proxy.backup", version: 1, integration_version: "dev", created: new Date().toISOString(),
+      devices: Object.values(db.devices).map((d) => ({ id: d.id, name: d.name, model: d.model, area_id: d.area_id || null, area: areaName(d.area_id) || null, proxy_order: d.proxy_order || [] })),
+      proxies: Object.values(db.proxies).map((p) => ({ id: p.id, name: p.name, domain: p.domain, source_entity: p.source_entity, virtual_device_id: p.virtual_device_id || null, entity_id: proxyView(p, devName(p)).entity_id, icon: null })),
+      energy: Object.fromEntries(Object.values(db.proxies).filter((p) => p.energy).map((p) => [p.id, { accumulated: p.energy.accumulated, unit: "kWh" }])) };
+  }
+  if (method === "POST" && path === "magnolia_proxy/import") {
+    // Mirrors backup.async_import_backup (merge/replace, dry_run), simplified.
+    const b = body.backup, mode = body.mode || "merge";
+    if (!b || b.format !== "magnolia_proxy.backup") throw err(400, "This is not a Magnolia Proxy backup file");
+    if (!["merge", "replace"].includes(mode)) throw err(400, "'mode' must be one of: merge, replace");
+    const bd = Object.fromEntries((b.devices || []).map((d) => [d.id, d])), bp = Object.fromEntries((b.proxies || []).map((p) => [p.id, p]));
+    const rep = mode === "replace", nm = (x) => ({ id: x.id, name: x.name });
+    const plan = { mode, devices: { add: [], update: [], remove: [], keep: [] }, proxies: { add: [], update: [], remove: [], keep: [] }, skipped: [], missing_sources: [], id_conflicts: [] };
+    for (const d of Object.values(bd)) plan.devices[!db.devices[d.id] ? "add" : rep ? "update" : "keep"].push(nm(d));
+    for (const p of Object.values(bp)) {
+      const k = !db.proxies[p.id] ? "add" : rep ? "update" : "keep"; plan.proxies[k].push(nm(p));
+      if (k !== "keep" && !sourceOf(p.source_entity)) plan.missing_sources.push({ ...nm(p), source_entity: p.source_entity });
+    }
+    if (rep) {
+      plan.devices.remove = Object.values(db.devices).filter((d) => !bd[d.id]).map(nm);
+      plan.proxies.remove = Object.values(db.proxies).filter((p) => !bp[p.id]).map(nm);
+    }
+    if (body.dry_run) return { dry_run: true, ...plan };
+    plan.proxies.remove.forEach((p) => delete db.proxies[p.id]);
+    plan.devices.remove.forEach((d) => delete db.devices[d.id]);
+    for (const d of [...plan.devices.add, ...plan.devices.update]) { const x = bd[d.id]; db.devices[d.id] = { ...(db.devices[d.id] || {}), id: x.id, name: x.name, model: x.model, area_id: x.area_id || areaId(x.area) }; }
+    for (const p of [...plan.proxies.add, ...plan.proxies.update]) {
+      const x = bp[p.id], e = b.energy?.[p.id];
+      db.proxies[p.id] = { ...(db.proxies[p.id] || {}), id: x.id, name: x.name, domain: x.domain, source_entity: x.source_entity, virtual_device_id: x.virtual_device_id,
+        ...(x.entity_id ? { entity_id_override: x.entity_id } : {}), ...(e && !db.proxies[p.id] ? { energy: { baseline: null, accumulated: e.accumulated } } : {}) };
+    }
+    return { dry_run: false, ...plan, not_added_to_ha: [] };
+  }
   throw err(404, `No mock for ${method} ${path}`);
 }
 
