@@ -36,6 +36,7 @@ def async_register_api(hass: HomeAssistant, store: MagnoliaProxyStore) -> None:
     hass.http.register_view(MagnoliaProxiesView(hass, store))
     hass.http.register_view(MagnoliaEnergyHistoryView(hass, store))
     hass.http.register_view(MagnoliaProxyDetailView(hass, store))
+    hass.http.register_view(MagnoliaProxyDefaultIdView(hass, store))
     hass.http.register_view(MagnoliaReplacePlanView(hass, store))
     hass.http.register_view(MagnoliaReplaceApplyView(hass, store))
     hass.http.register_view(MagnoliaExportView(hass, store))
@@ -375,6 +376,24 @@ class MagnoliaEnergyHistoryView(_MagnoliaView):
         )
 
 
+class MagnoliaProxyDefaultIdView(_MagnoliaView):
+    """Return the entity ID a proxy would get by default (nothing is changed)."""
+
+    url = "/api/magnolia_proxy/proxies/{proxy_id}/default_entity_id"
+    name = "api:magnolia_proxy:proxy_default_entity_id"
+
+    async def get(self, request: web.Request, proxy_id: str) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        try:
+            entity_id = self.store.default_proxy_entity_id(
+                proxy_id, request.query.get("name")
+            )
+        except ValueError as exc:
+            return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)
+        return self.json({"entity_id": entity_id})
+
+
 class MagnoliaProxyDetailView(_MagnoliaView):
     """Update source entity or delete a proxy entity."""
 
@@ -390,16 +409,18 @@ class MagnoliaProxyDetailView(_MagnoliaView):
                 "name" not in body
                 and "source_entity" not in body
                 and "virtual_device_id" not in body
+                and "entity_id" not in body
             ):
                 raise _BadRequest(
-                    "Provide 'name', 'source_entity' and/or 'virtual_device_id'"
+                    "Provide 'name', 'source_entity', 'entity_id' and/or "
+                    "'virtual_device_id'"
                 )
             if "virtual_device_id" in body:
                 # null or "" unassigns the proxy.
                 await self.store.async_move_proxy(
                     proxy_id, self._str_field(body, "virtual_device_id") or None
                 )
-                if "name" not in body and "source_entity" not in body:
+                if not body.keys() & {"name", "source_entity", "entity_id"}:
                     return self.json({"proxy": self.store.get_proxy(proxy_id)})
             proxy = await self.store.async_update_proxy(
                 proxy_id,
@@ -410,6 +431,9 @@ class MagnoliaProxyDetailView(_MagnoliaView):
                     else None
                 ),
                 energy_mode=self._str_field(body, "energy_mode") or None,
+                entity_id=(
+                    self._str_field(body, "entity_id") if "entity_id" in body else None
+                ),
             )
         except (_BadRequest, ValueError) as exc:
             return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)

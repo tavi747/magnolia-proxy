@@ -102,9 +102,11 @@ The **Preview** at the bottom tells you exactly what will happen before you sele
 
 ### Change, move or delete a proxy
 
-Select a proxy to open it. You can rename it, point it at another source of the same type (and unit), copy its entity ID, move it to another device, or delete it.
+Select a proxy to open it. You can rename it, change or copy its entity ID, point it at another source of the same type (and unit), move it to another device, or delete it.
 
 <img src="docs/screenshots/proxy-details.png" alt="The Energy proxy opened, with its entity ID, name, source entity, and Save changes, Move to… and Delete">
+
+**Changing the entity ID.** Edit the **Entity ID** field and select **Save changes**. The revert button next to it fills in the ID Home Assistant would give the proxy by default, following your entity ID format; if that ID is taken, `_2`, `_3`, … is added. Nothing changes until you save. Dashboards and automations that use the old ID need updating.
 
 **Source renames are followed.** If you change a source's entity ID in Home Assistant (for example in **Settings → Entities**), every proxy that uses it switches to the new ID right away, and keeps it after a restart. Energy proxies keep their totals.
 
@@ -218,7 +220,8 @@ Everything the panel does goes through a REST API under `/api/magnolia_proxy/`, 
 | Rename a device, set its proxy order | `PATCH /api/magnolia_proxy/devices/{id}` (`name`, `proxy_order`: every proxy of the device once; `main_proxy_id` in the device data names the main entity) |
 | Delete a device | `DELETE /api/magnolia_proxy/devices/{id}`; add `?keep_proxies=1` to keep its proxies as unassigned |
 | Create a proxy | `POST /api/magnolia_proxy/proxies` (`name`, `source_entity`, `virtual_device_id`, `entity_id`, `rename_source`, `energy_start`, `hide_source`) |
-| Change or move a proxy | `PATCH /api/magnolia_proxy/proxies/{id}` (`virtual_device_id`: `null` to unassign) |
+| Change or move a proxy | `PATCH /api/magnolia_proxy/proxies/{id}` (`name`, `source_entity`, `entity_id`, `virtual_device_id`: `null` to unassign) |
+| A proxy's default entity ID | `GET /api/magnolia_proxy/proxies/{id}/default_entity_id` (`?name=` to preview another name; changes nothing) |
 | Delete a proxy | `DELETE /api/magnolia_proxy/proxies/{id}`; add `?rename_source=1` to give the source the proxy's ID |
 | Replace a device | `POST /api/magnolia_proxy/replace_plan` (`virtual_device_id`, `target_device_id`: plan the matches), then `POST /api/magnolia_proxy/replace_apply` (`match_state`, `remove`: proxy ID → the old source's new ID) |
 | Hide every proxy's source entity | `POST /api/magnolia_proxy/hide_sources` (returns the IDs it hid) |

@@ -931,8 +931,11 @@ class MagnoliaProxyStore:
         name: str | None = None,
         source_entity: str | None = None,
         energy_mode: str | None = None,
+        entity_id: str | None = None,
     ) -> dict[str, Any]:
         """Rename a proxy and/or change its source (within its locked domain).
+
+        entity_id changes the proxy's entity ID; its history follows.
 
         energy_mode applies when an energy proxy's source changes; see
         energy_restart_seed.
@@ -951,6 +954,21 @@ class MagnoliaProxyStore:
         if source_changed:
             self.validate_proxy_source(proxy, source_entity)
             seed = self.energy_restart_seed(proxy, source_entity, energy_mode)
+        new_entity_id = None
+        if entity_id is not None:
+            new_entity_id = entity_id.strip().lower()
+            current_id = self.proxy_entity_id(proxy)
+            if current_id is None:
+                raise ValueError(
+                    "This proxy has no entity ID yet: add its device to "
+                    "Home Assistant first"
+                )
+            if new_entity_id == current_id:
+                new_entity_id = None
+            else:
+                self._validate_entity_ids(
+                    proxy["source_entity"], proxy["domain"], new_entity_id, None, None
+                )
 
         changed = False
         if clean_name is not None and clean_name != proxy["name"]:
@@ -960,20 +978,102 @@ class MagnoliaProxyStore:
         if source_changed:
             proxy["source_entity"] = source_entity
             changed = True
-        if not changed:
-            return proxy
+        if changed:
+            if seed is not None:
+                self.energy.set_start(proxy_id, seed)
+            await self.async_save()
 
-        if seed is not None:
-            self.energy.set_start(proxy_id, seed)
-        await self.async_save()
+            entry = self.find_host_entry(proxy.get("virtual_device_id"))
+            if entry is not None:
+                await self.hass.config_entries.async_reload(entry.entry_id)
 
-        entry = self.find_host_entry(proxy.get("virtual_device_id"))
-        if entry is not None:
-            await self.hass.config_entries.async_reload(entry.entry_id)
+        # After the reload: a renamed entity re-adds itself, which must not
+        # overlap with its config entry being unloaded.
+        if new_entity_id is not None:
+            await self._async_rename_proxy_entity(proxy, new_entity_id)
 
         if source_changed:
             self._unhide_unused_source(old_source)
         return proxy
+
+    def proxy_entity_id(self, proxy: dict[str, Any]) -> str | None:
+        """Return the proxy's current entity ID, if it is registered."""
+        return er.async_get(self.hass).async_get_entity_id(
+            proxy["domain"], DOMAIN, f"{proxy['id']}_{proxy['domain']}"
+        )
+
+    async def _async_rename_proxy_entity(
+        self, proxy: dict[str, Any], new_entity_id: str
+    ) -> None:
+        """Change a proxy's entity ID and wait for its state to move over."""
+        old_entity_id = self.proxy_entity_id(proxy)
+        if old_entity_id is None:
+            raise ValueError("The proxy is no longer in the entity registry")
+        had_state = self.hass.states.get(old_entity_id) is not None
+        er.async_get(self.hass).async_update_entity(
+            old_entity_id, new_entity_id=new_entity_id
+        )
+        if not had_state:
+            return
+        await self._async_wait_state_removed(old_entity_id)
+        for _ in range(30):
+            if self.hass.states.get(new_entity_id) is not None:
+                return
+            await asyncio.sleep(0.1)
+
+    def default_proxy_entity_id(self, proxy_id: str, name: str | None = None) -> str:
+        """Return the entity ID Home Assistant would give this proxy by default.
+
+        name previews an unsaved proxy name. An ID another entity uses gets a
+        _2, _3, ... suffix; the proxy's own current ID counts as free.
+        """
+        proxy = self._proxies.get(proxy_id)
+        if not proxy:
+            raise ValueError("Unknown proxy_id")
+        ent_reg = er.async_get(self.hass)
+        current_id = self.proxy_entity_id(proxy)
+        reg_entry = ent_reg.async_get(current_id) if current_id else None
+        if reg_entry is None:
+            raise ValueError(
+                "This proxy has no entity ID yet: add its device to "
+                "Home Assistant first"
+            )
+        # A name set on the entity in Home Assistant wins over the proxy's.
+        base_name = reg_entry.name or (name or "").strip() or proxy["name"]
+        reserved: set[str] = set()
+        if proxy["domain"] == "notify":
+            # A notify proxy's action is named after its entity ID.
+            reserved = {
+                f"notify.{action}"
+                for action in self.hass.services.async_services().get("notify", {})
+            } - {reg_entry.entity_id}
+
+        if (regenerate := getattr(ent_reg, "async_regenerate_entity_id", None)) is not None:
+            try:
+                # Follows the user's entity ID format. Passing the name skips a
+                # custom ID chosen at creation, which the registry remembers.
+                return regenerate(
+                    reg_entry, name=base_name, reserved_entity_ids=reserved
+                )
+            except TypeError:
+                pass  # Older Home Assistant: no name argument.
+
+        device = (
+            dr.async_get(self.hass).async_get(reg_entry.device_id)
+            if reg_entry.device_id
+            else None
+        )
+        device_name = (device.name_by_user or device.name) if device else None
+        generate = (
+            getattr(ent_reg, "async_get_available_entity_id", None)
+            or ent_reg.async_generate_entity_id
+        )
+        return generate(
+            proxy["domain"],
+            f"{device_name} {base_name}" if device_name else base_name,
+            current_entity_id=reg_entry.entity_id,
+            reserved_entity_ids=reserved,
+        )
 
     async def async_move_proxy(
         self, proxy_id: str, virtual_device_id: str | None

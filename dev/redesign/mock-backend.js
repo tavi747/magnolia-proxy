@@ -330,6 +330,17 @@ async function callApi(method, path, body) {
     if (body.hide_source && src.renamable) src.hidden = true;
     return { proxy: db.proxies[id] };
   }
+  const takenIds = (except) => new Set([...db.sources.map((s) => s.entity_id),
+    ...Object.values(db.proxies).filter((o) => o !== except).map((o) => proxyView(o, db.devices[o.virtual_device_id]?.name).entity_id)]);
+  if (method === "GET" && (m = path.match(/^magnolia_proxy\/proxies\/([^/?]+)\/default_entity_id(?:\?(.*))?$/))) {
+    const p = db.proxies[m[1]];
+    if (!p) throw err(400, "Unknown proxy_id");
+    // Like Home Assistant: an ID another entity uses gets _2, _3, ...
+    const name = new URLSearchParams(m[2] || "").get("name") || p.name, used = takenIds(p);
+    const base = proxyView({ ...p, name, entity_id_override: null }, db.devices[p.virtual_device_id]?.name).entity_id;
+    let id = base; for (let n = 2; used.has(id); n++) id = `${base}_${n}`;
+    return { entity_id: id };
+  }
   if ((m = path.match(/^magnolia_proxy\/proxies\/([^?]+)(?:\?(.*))?$/))) {
     const p = db.proxies[m[1]];
     if (!p) throw err(404, "Proxy not found");
@@ -348,21 +359,27 @@ async function callApi(method, path, body) {
       return { deleted: true, source_entity: freed };
     }
     if (method === "PATCH") {
-      if (!("name" in body) && !("source_entity" in body) && !("virtual_device_id" in body)) throw err(400, "Provide 'name', 'source_entity' and/or 'virtual_device_id'");
+      if (!["name", "source_entity", "entity_id", "virtual_device_id"].some((k) => k in body)) throw err(400, "Provide 'name', 'source_entity', 'entity_id' and/or 'virtual_device_id'");
+      // Like Home Assistant, a moved or renamed proxy keeps its entity ID.
+      if (!p.entity_id_override) p.entity_id_override = proxyView(p, db.devices[p.virtual_device_id]?.name).entity_id;
       if ("virtual_device_id" in body) {
         const dest = body.virtual_device_id || null;
         if (dest && !db.devices[dest]) throw err(400, "Unknown virtual_device_id");
-        // Like Home Assistant, a moved proxy keeps its entity ID.
-        if (!p.entity_id_override) p.entity_id_override = proxyView(p, db.devices[p.virtual_device_id]?.name).entity_id;
         p.virtual_device_id = dest;
-        if (!("name" in body) && !("source_entity" in body)) return { proxy: p };
+        if (!["name", "source_entity", "entity_id"].some((k) => k in body)) return { proxy: p };
       }
       if ("name" in body && !String(body.name).trim()) throw err(400, "Proxy name is required");
+      const newId = "entity_id" in body ? String(body.entity_id).trim().toLowerCase() : null;
+      if (newId !== null) {
+        if (!/^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$/.test(newId) || newId.split(".")[0] !== p.domain) throw err(400, `The proxy's entity ID must be a valid '${p.domain}.object_id' entity ID`);
+        if (takenIds(p).has(newId)) throw err(400, `${newId} is already in use`);
+      }
       if ("source_entity" in body && body.source_entity !== p.source_entity) {
         validateProxySource(p, body.source_entity || "");
         switchEnergySource(p, body.source_entity, body.energy_mode);
       }
       if ("name" in body) p.name = body.name.trim();
+      if (newId !== null) p.entity_id_override = newId;
       if ("source_entity" in body) p.source_entity = body.source_entity;
       return { proxy: p };
     }
