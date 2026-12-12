@@ -253,10 +253,13 @@ button.chip{border:0;min-height:36px}
 .panel{padding:4px 16px 18px}
 .panel.fresh{animation:drop .26s var(--ease)}
 @keyframes drop{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
-.eid{display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:8px 12px;margin:0 0 14px;border-radius:12px;border:1px dashed var(--line);background:var(--surface);font:13.5px/1.35 var(--mono);text-align:left;overflow-wrap:anywhere}
-.eid span{flex:1;min-width:0}
+.eid{display:flex;align-items:center;gap:2px;width:100%;min-height:48px;padding:1px 4px 1px 0;border-radius:12px;border:1px dashed var(--line);background:var(--surface);font:13.5px/1.35 var(--mono);text-align:left;overflow-wrap:anywhere}
+.eid input{flex:1;min-width:0;min-height:44px;padding:8px 12px;border:0;border-radius:11px;outline:0;background:transparent;color:var(--text);font:15px/1.35 var(--mono)}
+.eid .iconbtn{flex:none}
+.eid .iconbtn:disabled{opacity:.4}
 .eid .i{color:var(--accent);width:18px;height:18px}
 .eid:hover{border-color:var(--accent)}
+.eid:focus-within:has(input:focus){border-style:solid;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .eid.copied{border-style:solid;border-color:var(--mp-ok)}
 .acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
 .acts .grow{flex:1}
@@ -422,6 +425,7 @@ const P = {
   rail:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M13.5 10l2 2-2 2"/>',
   chev:'<path d="M9 6l6 6-6 6"/>', up:'<path d="M6 15l6-6 6 6"/>', down:'<path d="M6 9l6 6 6-6"/>', back:'<path d="M15 6l-6 6 6 6"/>', plus:'<path d="M12 5v14M5 12h14"/>',
   copy:'<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h8"/>',
+  revert:'<path d="M4.5 12a8 8 0 1 1 2.6 5.9"/><path d="M1.5 9.5l3 3.2 3.2-3"/>',
   trash:'<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
   swap:'<path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
   x:'<path d="M6 6l12 12M18 6L6 18"/>', alert:'<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
@@ -728,6 +732,28 @@ function srcGroupHtml(g, sg, i, q){
 }
 // In the manual view (opts.g is the device), the device's first proxy is its main
 // entity, and opts.reorder adds the move up / down buttons.
+const newEdit = p => ({ name:p.name, eid:null, source:p.source_entity, srcText:p.source_entity, invalid:false, mode:"continue" });
+// The proxy's new entity ID while editing; "" when it isn't changed (d.eid is null until edited).
+const editEid = (p, d) => { const t = d.eid === null ? "" : d.eid.trim().toLowerCase(); return t === p.entity_id ? "" : t; };
+function eidError(p, d){
+  if (d.eid === null) return "";
+  const t = d.eid.trim().toLowerCase();
+  if (t === p.entity_id) return "";
+  if (!(VALID_EID.test(t) && t.split(".")[0] === p.domain)) return `Use a valid ${p.domain}.object_id.`;
+  return usedIds().has(t) ? "Already in use." : "";
+}
+function eidHint(p, d){
+  if (!p.entity_id) return "Add the device to Home Assistant first to get an entity ID.";
+  const k = eidError(p, d);
+  if (k) return `<span class="bad">${esc(k)}</span>`;
+  return editEid(p, d) ? `Saving renames <b>${esc(p.entity_id)}</b>. Update dashboards and automations that use the old ID.` : "";
+}
+function updateEid(p, d){
+  const er = eidError(p, d), hn = root.getElementById("eh-" + p.id), f = root.getElementById("ei-" + p.id), b = root.querySelector('[data-act="save"]');
+  if (hn) hn.innerHTML = eidHint(p, d);
+  if (f) f.setAttribute("aria-invalid", String(!!er));
+  if (b) b.disabled = S.busy || d.invalid || !!er;
+}
 function rowHtml(p, opts = {}){
   const open = S.expanded === p.id;
   const q = S.q.trim();
@@ -740,13 +766,17 @@ function rowHtml(p, opts = {}){
     <span class="chip" data-live="${esc(p.id)}" data-st="${esc(liveSt(p))}">${esc(liveText(p))}</span>${svg(P.chev,"chev")}</button>` +
     (opts.reorder && !open ? `<div class="ord">${arrow("up", i <= 0)}${arrow("down", i >= g.proxies.length - 1)}</div></div>` : "");
   if (open) {
-    const d = S.edit[p.id] || (S.edit[p.id] = { name:p.name, source:p.source_entity, srcText:p.source_entity, invalid:false, mode:"continue" });
+    const d = S.edit[p.id] || (S.edit[p.id] = newEdit(p));
     const sm = srcMap();
     const opts = compatOpts(p);
     const changed = d.source !== p.source_entity;
     const newSrc = sm[d.source];
     h += `<div class="panel ${S.fresh===p.id?"fresh":""}" id="pn-${esc(p.id)}">
-      <button class="eid" data-act="copy" data-copy="${esc(p.entity_id)}" aria-label="Copy entity ID ${esc(p.entity_id)}"><span>${esc(p.entity_id)}</span>${svg(P.copy)}</button>
+      <div class="field"><label class="l" for="ei-${esc(p.id)}">Entity ID</label>
+        <div class="eid"><input type="text" id="ei-${esc(p.id)}" data-bind="edit.eid" data-id="${esc(p.id)}" value="${esc(d.eid ?? p.entity_id)}" aria-describedby="eh-${esc(p.id)}" aria-invalid="${!!eidError(p, d)}" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" ${p.entity_id?"":"disabled"}>
+          <button class="iconbtn" data-act="eid-default" data-id="${esc(p.id)}" title="Revert to the default entity ID" aria-label="Revert to the default entity ID" ${p.entity_id&&!S.busy?"":"disabled"}>${svg(P.revert)}</button>
+          <button class="iconbtn" data-act="eid-copy" data-id="${esc(p.id)}" title="Copy entity ID" aria-label="Copy entity ID" ${p.entity_id?"":"disabled"}>${svg(P.copy)}</button></div>
+        <p class="hint" id="eh-${esc(p.id)}" aria-live="polite">${eidHint(p, d)}</p></div>
       <div class="field"><label class="l" for="nm-${esc(p.id)}">Name</label><input class="in" id="nm-${esc(p.id)}" data-bind="edit.name" data-id="${esc(p.id)}" value="${esc(d.name)}" autocomplete="off" enterkeyhint="done"></div>
       <div class="field"><label class="l" for="sc-${esc(p.id)}">Source entity</label>
         ${entityInput({ id:"sc-"+p.id, bind:"edit.source", bindId:p.id, value:d.srcText ?? d.source, options:opts })}
@@ -758,7 +788,7 @@ function rowHtml(p, opts = {}){
         ${radio("em-"+p.id,"zero",d.mode==="zero","Restart at 0",`Total resets; counts from the swap onward.`,"edit.mode",p.id)}
         ${radio("em-"+p.id,"source",d.mode==="source","Start at the new source&rsquo;s reading",`Total becomes ${esc(reading)} ${esc(u)}.`,"edit.mode",p.id)}</fieldset>`;
     }
-    h += `<div class="acts"><button class="btn primary grow" data-act="save" data-id="${esc(p.id)}" ${S.busy||d.invalid?"disabled":""}>${S.busy?"Saving…":"Save changes"}</button>
+    h += `<div class="acts"><button class="btn primary grow" data-act="save" data-id="${esc(p.id)}" ${S.busy||d.invalid||eidError(p, d)?"disabled":""}>${S.busy?"Saving…":"Save changes"}</button>
       <button class="btn ghost" data-act="collapse">Cancel</button>
       <button class="btn ghost" data-act="move-open" data-id="${esc(p.id)}">Move to…</button>
       <button class="btn danger" data-act="del-proxy" data-id="${esc(p.id)}">${svg(P.trash)}Delete</button></div></div>`;
@@ -1469,13 +1499,29 @@ const ACT = {
     [ids[i], ids[j]] = [ids[j], ids[i]]; saveOrder(g, ids);
   },
   "clear-q": () => { S.q = ""; $("#q").value = ""; render(); },
-  "toggle": el => { const id = el.dataset.id; S.expanded = S.expanded === id ? null : id; if (S.expanded) { const p = findProxy(id); S.edit[id] = { name:p.name, source:p.source_entity, srcText:p.source_entity, invalid:false, mode:"continue" }; S.fresh = id; } else delete S.edit[id]; render(); },
+  "toggle": el => { const id = el.dataset.id; S.expanded = S.expanded === id ? null : id; if (S.expanded) { const p = findProxy(id); S.edit[id] = newEdit(p); S.fresh = id; } else delete S.edit[id]; render(); },
   "collapse": () => { const id = S.expanded; S.expanded = null; delete S.edit[id]; render(); setTimeout(() => focusByFid("a:toggle|"+id+"|"), 0); },
-  "copy": el => copy(el.dataset.copy, el),
+  "eid-copy": el => { const f = root.getElementById("ei-" + el.dataset.id); if (f) copy(f.value.trim(), el.closest(".eid")); },
+  // Fills in the default ID (numbered if taken); Save changes applies it.
+  "eid-default": async el => {
+    const id = el.dataset.id, d = S.edit[id]; if (!d) return;
+    const before = d.eid, name = d.name.trim();
+    let eid;
+    try { eid = (await api("GET", `magnolia_proxy/proxies/${id}/default_entity_id` + (name ? "?name=" + encodeURIComponent(name) : ""))).entity_id; }
+    catch (e) { if (S.edit[id] === d) { S.error = errMsg(e); render(); const sc = $("#dscroll"); if (sc) sc.scrollTop = 0; } return; }
+    // Closed, or edited again, while the request was running.
+    const p = findProxy(id); if (!p || S.edit[id] !== d || d.eid !== before) return;
+    d.eid = eid === p.entity_id ? null : eid;
+    const f = root.getElementById("ei-" + id); if (f) f.value = eid;
+    updateEid(p, d);
+    if (d.eid === null) toast("This is the default entity ID");
+  },
   "save": async el => {
     const id = el.dataset.id, p = findProxy(id), d = S.edit[id]; if (!p || !d) return;
     const body = {};
+    if (eidError(p, d)) return;
     if (d.name.trim() !== p.name) body.name = d.name;
+    if (editEid(p, d)) body.entity_id = editEid(p, d);
     if (d.source !== p.source_entity) { body.source_entity = d.source; if (p.is_energy) body.energy_mode = d.mode; }
     if (!Object.keys(body).length) { toast("No changes to save"); return; }
     if ("name" in body && !d.name.trim()) { S.error = "Proxy name is required"; render(); return; }
@@ -1624,6 +1670,7 @@ function bind(path, el, type){
   switch (path) {
     case "q": S.q = v; renderRail(); keepFocus(renderDetail); break;
     case "edit.name": if (S.edit[id]) S.edit[id].name = v; break;
+    case "edit.eid": { const d = S.edit[id], p = findProxy(id); if (d && p) { d.eid = v; updateEid(p, d); } break; }
     case "edit.source": {
       const d = S.edit[id], p = findProxy(id); if (!d || !p) break;
       const t = v.trim().toLowerCase(), ok = compatOpts(p).some(s => s.entity_id === t);
@@ -1733,7 +1780,7 @@ function bind(path, el, type){
     case "rn.name": { S.sheet.name = v; const b = $('[data-act="do-rename-device"]'); if (b) b.disabled = !v.trim() || v.trim() === S.sheet.orig || S.busy; break; }
   }
 }
-const TEXTUAL = new Set(["q","rp.q","at.q","nd.q","nd.vname","edit.name","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","rp.retireId","nd.name","rn.name"]);
+const TEXTUAL = new Set(["q","rp.q","at.q","nd.q","nd.vname","edit.name","edit.eid","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","rp.retireId","nd.name","rn.name"]);
 root.addEventListener("input", e => {
   const b = e.target.dataset && e.target.dataset.bind; if (b && TEXTUAL.has(b)) bind(b, e.target, "input");
   const sid = e.target.dataset && e.target.dataset.sug;
@@ -1843,7 +1890,7 @@ root.addEventListener("keydown", e => {
   }
   if (e.key === "ArrowDown" && t.id === "q") { const f = root.querySelector("#railList .dev"); if (f) { e.preventDefault(); f.focus(); } }
   if (e.key === "Enter" && t.dataset && t.dataset.bind === "comp.name") { const b = $("#cp-go"); if (b && !b.disabled) b.click(); }
-  if (e.key === "Enter" && t.dataset && t.dataset.bind === "edit.name") { const b = root.querySelector('[data-act="save"]'); if (b) b.click(); }
+  if (e.key === "Enter" && t.dataset && (t.dataset.bind === "edit.name" || t.dataset.bind === "edit.eid")) { const b = root.querySelector('[data-act="save"]'); if (b) b.click(); }
 });
 
 /* ---------- lifecycle ---------- */
