@@ -1421,7 +1421,23 @@ function goBack(){
 function openComp(){
   S.comp = { open:true, name:"", nameTouched:false, source:"", srcText:"", takeover:false, eid:"", eidTouched:false, pid:"", pidTouched:false, ren:"", renTouched:false, mode:"zero", hist:"", histItems:null, histUnit:null, histLoading:false, histErr:null, hide:true };
   S.expanded = null; render();
-  setTimeout(() => { const n = $("#cp-name"); if (n) { n.focus({preventScroll:true}); n.scrollIntoView({block:"center", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto":"smooth"}); } }, 40);
+  // Focus now, inside the tap: iOS raises the keyboard only for a focus made
+  // during the user's gesture. A later focus leaves the field focused with no
+  // keyboard, and the tap that then opens it lands on a shifting layout.
+  // Scroll only the detail pane: scrollIntoView would also scroll the page,
+  // which the panel undoes, making the form jump.
+  const n = $("#cp-name"); if (n) { n.focus({preventScroll:true}); reveal(n, "center"); }
+}
+// Scroll the pane holding el (the detail pane or a sheet body) just enough to
+// show it, or to centre it. Never scrolls the page itself.
+function reveal(el, block){
+  const sc = el && el.closest(".scroll,.sbody"); if (!sc) return;
+  const r = el.getBoundingClientRect(), c = sc.getBoundingClientRect(), m = 12;
+  let d = 0;
+  if (block === "center") d = (r.top + r.height / 2) - (c.top + c.height / 2);
+  else if (r.bottom > c.bottom - m) d = Math.min(r.bottom - c.bottom + m, r.top - c.top - m);
+  else if (r.top < c.top + m) d = r.top - c.top - m;
+  if (d) sc.scrollTop += d;
 }
 function setRail(open, focus){
   if (S.rail === open) return;
@@ -1860,6 +1876,8 @@ function fitHeight(){
     ? Math.round(vv.offsetTop + vv.height - host.getBoundingClientRect().top)
     : Math.round(innerHeight - layoutTop());
   if (h > 200) { const v = h + "px"; if (host.style.height !== v) host.style.height = v; }
+  // The keyboard shrank the panel: keep the field being typed in on screen.
+  if (editing()) reveal(root.activeElement);
 }
 // Once the panel fits, the page has nothing left to scroll; put back any
 // offset it already took.
