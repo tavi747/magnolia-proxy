@@ -230,7 +230,7 @@ async function callApi(method, path, body) {
       try {
         const r = await callApi("POST", "magnolia_proxy/proxies", { name: labels[eid], source_entity: eid, virtual_device_id: id,
           ...(src?.is_energy ? { energy_start: { mode: body.energy_mode || "source" } } : {}),
-          ...(body.take_over_ids ? { entity_id: eid, rename_source: eid + "_source" } : {}),
+          ...(body.take_over_ids ? { entity_id: eid, rename_source: eid + "_source" } : body.entity_ids?.[eid] ? { entity_id: body.entity_ids[eid] } : {}),
           ...(body.hide_sources ? { hide_source: true } : {}) });
         created.push(r.proxy);
       } catch (e) { failed.push({ entity_id: eid, error: e.body?.message || String(e) }); }

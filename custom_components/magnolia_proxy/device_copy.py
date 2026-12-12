@@ -110,6 +110,7 @@ async def async_copy_device(
     energy_mode: str,
     area_id: str | None = None,
     hide_sources: bool = False,
+    entity_ids: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Create a virtual device with a proxy for each chosen entity of a real device.
 
@@ -120,6 +121,8 @@ async def async_copy_device(
     entity ID, renaming the source "<id>_source", so dashboards and automations
     follow the proxies. energy_mode ("source" or "zero") sets where energy
     proxies start; "source" falls back to zero for a source without a reading.
+    entity_ids maps a source's entity ID to the entity ID its proxy gets; it is
+    ignored with take_over_ids. A bad one raises before anything is created.
     area_id puts the new device in that Home Assistant area.
 
     Entities that fail are skipped and reported in "failed".
@@ -141,6 +144,17 @@ async def async_copy_device(
         raise ValueError(f"Not entities of this device: {', '.join(unknown)}")
     if not entities:
         raise ValueError("Pick at least one entity to proxy")
+    proxy_ids: dict[str, str] = {}
+    if entity_ids and not take_over_ids:
+        for eid, wanted in entity_ids.items():
+            if eid not in entities:
+                raise ValueError(f"Not one of the entities to proxy: {eid}")
+            if not (new_id := wanted.strip().lower()):
+                continue
+            if new_id in proxy_ids.values():
+                raise ValueError(f"{new_id} is chosen for more than one proxy")
+            store.validate_new_proxy_entity_id(eid, new_id)
+            proxy_ids[eid] = new_id
 
     v_name = real_name if take_over_name else (name or "").strip() or f"{real_name} Proxy"
     # Read entity names before the real device is renamed.
@@ -177,7 +191,7 @@ async def async_copy_device(
                 source_entity=eid,
                 virtual_device_id=device["id"],
                 energy_start=energy_start,
-                entity_id=eid if take_over_ids else None,
+                entity_id=eid if take_over_ids else proxy_ids.get(eid),
                 rename_source_to=f"{eid}{SOURCE_ENTITY_SUFFIX}" if take_over_ids else None,
                 hide_source=hide_sources,
             )

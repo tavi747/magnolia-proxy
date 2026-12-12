@@ -778,6 +778,12 @@ class MagnoliaProxyStore:
         ):
             ent_reg.async_update_entity(entity_id, hidden_by=None)
 
+    def validate_new_proxy_entity_id(self, source_entity: str, entity_id: str) -> None:
+        """Raise ValueError if a new proxy of source_entity can't get entity_id."""
+        self._validate_entity_ids(
+            source_entity, source_entity.split(".", 1)[0], entity_id, None, None
+        )
+
     def _validate_entity_ids(
         self,
         source_entity: str,

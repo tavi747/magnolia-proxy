@@ -249,6 +249,13 @@ class MagnoliaDevicesView(_MagnoliaView):
                 isinstance(e, str) for e in entities
             ):
                 raise _BadRequest("'entities' must be a list of entity IDs")
+            entity_ids = body.get("entity_ids") or {}
+            if not isinstance(entity_ids, dict) or not all(
+                isinstance(v, str) for v in entity_ids.values()
+            ):
+                raise _BadRequest(
+                    "'entity_ids' must map source entity IDs to proxy entity IDs"
+                )
         except _BadRequest as exc:
             return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)
         if copy_from:
@@ -264,6 +271,7 @@ class MagnoliaDevicesView(_MagnoliaView):
                     energy_mode=self._str_field(body, "energy_mode", "source"),
                     area_id=area_id,
                     hide_sources=body.get("hide_sources") is True,
+                    entity_ids=entity_ids,
                 )
             except (_BadRequest, ValueError) as exc:
                 return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)
