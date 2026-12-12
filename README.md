@@ -75,7 +75,7 @@ This is the quickest way to get started: pick a real device, and Magnolia Proxy 
 The options on this screen:
 
 - **Take over the device name.** The virtual device gets the real device's name, and the real device is renamed with *Source* at the end (here *Desk Meter Source*).
-- **Take over the entities' names and IDs.** Each proxy gets its source's name and entity ID, and the source is renamed with `_source` at the end. For example, the proxy becomes `sensor.desk_energy` and the real sensor becomes `sensor.desk_energy_source`. Your existing dashboards and automations then use the proxies **without any editing**.
+- **Take over the entities' names and IDs.** Each proxy gets its source's name and entity ID, and the source is renamed with `_source` at the end. For example, the proxy becomes `sensor.desk_energy` and the real sensor becomes `sensor.desk_energy_source`. Your existing dashboards and automations then use the proxies **without any editing**. Untick it to leave the sources' IDs alone: each ticked entity then shows its proxy's new entity ID, which you can edit. The domain (such as `sensor.`) is fixed; clear the rest to go back to the suggested ID.
 - **Energy totals.** For energy sensors, choose whether the proxy's counter continues at the source's current reading, or starts from 0.
 - **Entities to proxy.** Untick any entity you don't need.
 

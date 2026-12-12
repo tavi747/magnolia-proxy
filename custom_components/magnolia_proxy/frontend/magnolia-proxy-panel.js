@@ -260,6 +260,11 @@ button.chip{border:0;min-height:36px}
 .eid .i{color:var(--accent);width:18px;height:18px}
 .eid:hover{border-color:var(--accent)}
 .eid:focus-within:has(input:focus){border-style:solid;border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.eid .pre{flex:none;max-width:50%;padding-left:12px;color:var(--text2);font-size:15px;cursor:text}
+.eid .pre + input{padding-left:0}
+.eid:has([aria-invalid="true"]){border-color:var(--mp-danger)}
+.ndid{margin:-2px 0 12px 12px;padding-left:12px;border-left:2px solid var(--line)}
+.ndid .hint:empty{display:none}
 .eid.copied{border-style:solid;border-color:var(--mp-ok)}
 .acts{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
 .acts .grow{flex:1}
@@ -402,7 +407,7 @@ const $ = (s, r=root) => r.querySelector(s);
 const wrap = $("#wrap");
 const isWide = () => wrap.dataset.wide === "1";
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"");
+const slug = s => String(s).normalize("NFKD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g,"_").replace(/^_|_$/g,"");
 const api = (m,p,b) => host._hass.callApi(m,p,b);
 const plural = (n,w) => `${n} ${w}${n===1?"":"s"}`;
 const fmtNum = n => { const x = Number(n); return Number.isFinite(x) ? String(+x.toFixed(3)) : String(n); };
@@ -976,6 +981,42 @@ function ndEntities(real){
       state: st && st.state != null ? `${st.state}${st.unit_of_measurement ? " " + st.unit_of_measurement : ""}` : "" };
   });
 }
+// The proxies' entity IDs when they don't take over their sources': the domain is
+// fixed, the rest is suggested from the name and device until edited. s.ids holds
+// the edited parts by source ID; an emptied one uses the suggestion again.
+// Returns { source ID: { id, sug, err } } for the ticked entities.
+function ndIds(s, real){
+  const picked = ndEntities(real).filter(e => s.ents.includes(e.entity_id)), used = usedIds(), out = {}, count = {};
+  const dev = slug(s.takeName ? real.name : s.vname);
+  const typed = e => (s.ids[e.entity_id] || "").trim().toLowerCase();
+  picked.forEach(e => { if (typed(e)) { const id = `${e.domain}.${typed(e)}`; count[id] = (count[id] || 0) + 1; } });
+  const taken = new Set([...used, ...Object.keys(count)]);
+  for (const e of picked) {
+    const base = `${e.domain}.${[slug(e.label) || e.domain, dev].filter(Boolean).join("_")}`;
+    let sug = base; for (let n = 2; taken.has(sug); n++) sug = `${base}_${n}`;
+    const t = typed(e), id = t ? `${e.domain}.${t}` : sug;
+    if (!t) taken.add(sug);
+    out[e.entity_id] = { id, sug:sug.slice(e.domain.length + 1), err: !t ? "" : !VALID_EID.test(id) ? "Use only a-z, 0-9 and single underscores between them." : used.has(id) ? "Already in use." : count[id] > 1 ? "Used for two proxies." : "" };
+  }
+  return out;
+}
+const ndReady = (s, ids) => !!s.ents.length && !!(s.takeName || s.vname.trim()) && (s.takeIds || !Object.values(ids).some(x => x.err));
+function ndIdHtml(s, e, x, i){
+  return `<div class="ndid"><div class="eid"><label class="pre" for="nd-id-${i}">${esc(e.domain)}.</label><input type="text" id="nd-id-${i}" data-bind="nd.id" data-id="${esc(e.entity_id)}" value="${esc(s.ids[e.entity_id] ?? x.sug)}" placeholder="${esc(x.sug)}" aria-label="Entity ID of the ${esc(e.label)} proxy, after ${esc(e.domain)}." aria-describedby="nd-idh-${i}" aria-invalid="${!!x.err}" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done"></div>
+    <p class="hint" id="nd-idh-${i}" aria-live="polite">${x.err ? `<span class="bad">${esc(x.err)}</span>` : ""}</p></div>`;
+}
+// Refresh suggestions, errors and the Create button without re-rendering the form.
+function updateNdIds(){
+  const s = S.sheet, real = (S.data.real_devices || []).find(r => r.id === s.target); if (!real) return;
+  const ids = ndIds(s, real);
+  root.querySelectorAll('[data-bind="nd.id"]').forEach(f => {
+    const x = ids[f.dataset.id]; if (!x) return;
+    f.placeholder = x.sug; f.setAttribute("aria-invalid", String(!!x.err));
+    if (s.ids[f.dataset.id] === undefined) f.value = x.sug;
+    const h = root.getElementById(f.getAttribute("aria-describedby")); if (h) h.innerHTML = x.err ? `<span class="bad">${esc(x.err)}</span>` : "";
+  });
+  const b = $('[data-act="do-new-device"]'); if (b) b.disabled = S.busy || !ndReady(s, ids);
+}
 function rpListHtml(s){ return devListHtml(s, "rp.target", "rp-target"); }
 // Real devices grouped by area with the sheet's search applied (s.q, s.target).
 // Each area's header collapses its group (s.closed holds the collapsed areas);
@@ -1205,24 +1246,25 @@ function renderSheet(){
     if (s.mode === "copy" && s.step === 2 && real) {
       title = `Proxy ${real.name}`;
       const ents = ndEntities(real), picked = ents.filter(e => s.ents.includes(e.entity_id));
+      const ids = ndIds(s, real);
       const anyEnergy = picked.some(e => srcMap()[e.entity_id]?.is_energy);
       body = `<label class="rc"><input type="checkbox" data-bind="nd.takeName" ${s.takeName?"checked":""}><span class="rd sq"></span><span><span class="rt">Take over the device name</span>
           <span class="rs">This device is named <b>${esc(real.name)}</b>; the real device is renamed <b>${esc(real.name)} Source</b>.</span></span></label>` +
         (s.takeName ? "" : `<div class="field nest"><label class="l" for="nd-vname">Name</label><input class="in" id="nd-vname" data-bind="nd.vname" value="${esc(s.vname)}" autocomplete="off"></div>`) +
         areaField(s) +
         `<label class="rc"><input type="checkbox" data-bind="nd.takeIds" ${s.takeIds?"checked":""}><span class="rd sq"></span><span><span class="rt">Take over the entities&rsquo; names and IDs</span>
-          <span class="rs">${s.takeIds ? `Each proxy gets its source&rsquo;s name and entity ID, and the source is renamed with <span class="mono">_source</span> (e.g. <span class="mono">${esc(picked[0]?.entity_id || "switch.plug")}</span> &rarr; <span class="mono">${esc((picked[0]?.entity_id || "switch.plug") + "_source")}</span>), so dashboards and automations follow the proxies.` : "Proxies get their sources&rsquo; names and new entity IDs; the sources keep theirs."}</span></span></label>` +
+          <span class="rs">${s.takeIds ? `Each proxy gets its source&rsquo;s name and entity ID, and the source is renamed with <span class="mono">_source</span> (e.g. <span class="mono">${esc(picked[0]?.entity_id || "switch.plug")}</span> &rarr; <span class="mono">${esc((picked[0]?.entity_id || "switch.plug") + "_source")}</span>), so dashboards and automations follow the proxies.` : "Proxies get their sources&rsquo; names and new entity IDs, which you can edit below; the sources keep theirs."}</span></span></label>` +
         (anyEnergy ? `<fieldset ><legend class="fl">Energy totals</legend>
           ${radio("nd-energy","source",s.energy==="source","Continue at the source&rsquo;s current reading","The proxy&rsquo;s total picks up where the source is now.","nd.energy")}
           ${radio("nd-energy","zero",s.energy==="zero","Start from 0","Count only what is consumed from now on.","nd.energy")}</fieldset>` : "") +
         `<label class="rc"><input type="checkbox" data-bind="nd.hide" ${s.hide?"checked":""}><span class="rd sq"></span><span><span class="rt">Hide the source entities</span>
           <span class="rs">Home Assistant stops showing the proxied entities in dashboards and pickers; the proxies keep mirroring them.</span></span></label>` +
         `<fieldset class="rpc"><legend class="fl">Entities to proxy<span class="n">${picked.length} of ${ents.length}</span></legend>` +
-          (ents.length ? ents.map(e => `<label class="rc"><input type="checkbox" data-bind="nd.ent" value="${esc(e.entity_id)}" ${s.ents.includes(e.entity_id)?"checked":""}><span class="rd sq"></span>
+          (ents.length ? ents.map((e, i) => `<label class="rc"><input type="checkbox" data-bind="nd.ent" value="${esc(e.entity_id)}" ${s.ents.includes(e.entity_id)?"checked":""}><span class="rd sq"></span>
             <span><span class="rt">${esc(e.label)} <span class="tag">${esc(e.domain)}</span>${e.energy?' <span class="tag ok">energy</span>':""}${e.entity_category?` <span class="tag">${esc(e.entity_category)}</span>`:""}${e.proxied?' <span class="tag warn">already proxied</span>':""}</span>
-            <span class="rs"><span class="mono">${esc(e.entity_id)}</span>${e.state?` · ${esc(e.state)}`:""}</span></span></label>`).join("") : `<div class="none">This device has no entities a proxy can mirror.</div>`) +
+            <span class="rs"><span class="mono">${esc(e.entity_id)}</span>${e.state?` · ${esc(e.state)}`:""}</span></span></label>` + (!s.takeIds && ids[e.entity_id] ? ndIdHtml(s, e, ids[e.entity_id], i) : "")).join("") : `<div class="none">This device has no entities a proxy can mirror.</div>`) +
         `</fieldset>`;
-      const ok = picked.length && (s.takeName || s.vname.trim());
+      const ok = ndReady(s, ids);
       foot = `<button class="btn" data-act="nd-back">Back</button><button class="btn primary" data-act="do-new-device" ${(busy||!ok)?"disabled":""}>${busy?"Creating…":`Create with ${plural(picked.length,"proxy").replace("proxys","proxies")}`}</button>`;
     } else {
       const rds = S.data.real_devices || [];
@@ -1580,11 +1622,12 @@ const ACT = {
     if (!S.data.devices.some(x => x.id === S.sel)) normalizeSel();
     render(); toast("Backup imported" + (parts.length ? ": " + parts.join(", ") : ""));
   },
-  "new-device": () => openSheet({ type:"new-device", name:"", area:"", areaTouched:false, mode:"empty", step:1, q:"", target:"", ents:[], takeName:true, takeIds:true, energy:"source", vname:"", hide:true }),
+  "new-device": () => openSheet({ type:"new-device", name:"", area:"", areaTouched:false, mode:"empty", step:1, q:"", target:"", ents:[], ids:{}, takeName:true, takeIds:true, energy:"source", vname:"", hide:true }),
   "nd-next": () => {
     const s = S.sheet, real = (S.data.real_devices || []).find(r => r.id === s.target); if (!real) return;
     // Pre-tick the main entities: not diagnostic/config, not already proxied.
     s.ents = ndEntities(real).filter(e => !e.entity_category && !e.proxied).map(e => e.entity_id);
+    s.ids = {};
     if (!s.areaTouched) s.area = (S.data.areas || []).some(a => a.id === real.area_id) ? real.area_id : "";
     s.vname = s.vname || `${real.name} Proxy`; s.step = 2; s.scrollKeep = 0; render();
   },
@@ -1592,9 +1635,12 @@ const ACT = {
   "do-new-device": async () => {
     const s = S.sheet; let newId = null, res = null;
     const copy = s.mode === "copy" && s.step === 2;
+    const real = copy && (S.data.real_devices || []).find(r => r.id === s.target);
+    // Send the IDs as shown, suggestions included.
+    const ids = real && !s.takeIds ? Object.fromEntries(Object.entries(ndIds(s, real)).map(([k, x]) => [k, x.id])) : undefined;
     const ok = await act(async () => {
       res = await api("POST", "magnolia_proxy/devices", copy
-        ? { copy_from:s.target, name:s.vname.trim(), take_over_name:s.takeName, entities:s.ents, take_over_ids:s.takeIds, energy_mode:s.energy, area_id:s.area || null, hide_sources:s.hide }
+        ? { copy_from:s.target, name:s.vname.trim(), take_over_name:s.takeName, entities:s.ents, take_over_ids:s.takeIds, entity_ids:ids, energy_mode:s.energy, area_id:s.area || null, hide_sources:s.hide }
         : { name:(s.name || "").trim(), model:DEVICE_MODEL, area_id:s.area || null });
       newId = res.device.id;
     }, copy ? null : "Device created", true);
@@ -1723,10 +1769,15 @@ function bind(path, el, type){
       break;
     }
     case "nd.takeName": S.sheet.takeName = el.checked; render(); break;
-    case "nd.takeIds": S.sheet.takeIds = el.checked; render(); break;
+    case "nd.takeIds": S.sheet.takeIds = el.checked; S.sheet.scrollKeep = $(".sbody")?.scrollTop ?? null; render(); break;
+    case "nd.id": {
+      // A pasted full ID loses its domain: that part is fixed.
+      const dom = id.split(".")[0] + "."; if (v.trim().toLowerCase().startsWith(dom)) el.value = v.trim().slice(dom.length);
+      S.sheet.ids[id] = el.value; updateNdIds(); break;
+    }
     case "nd.hide": S.sheet.hide = el.checked; break;
     case "nd.energy": S.sheet.energy = v; break;
-    case "nd.vname": { S.sheet.vname = v; const b = $('[data-act="do-new-device"]'); if (b) b.disabled = !v.trim() || !S.sheet.ents.length || S.busy; break; }
+    case "nd.vname": { S.sheet.vname = v; updateNdIds(); break; }
     case "nd.ent": {
       const s = S.sheet; s.ents = el.checked ? [...new Set([...s.ents, v])] : s.ents.filter(x => x !== v);
       s.scrollKeep = $(".sbody")?.scrollTop ?? null; render(); break;
@@ -1780,7 +1831,7 @@ function bind(path, el, type){
     case "rn.name": { S.sheet.name = v; const b = $('[data-act="do-rename-device"]'); if (b) b.disabled = !v.trim() || v.trim() === S.sheet.orig || S.busy; break; }
   }
 }
-const TEXTUAL = new Set(["q","rp.q","at.q","nd.q","nd.vname","edit.name","edit.eid","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","rp.retireId","nd.name","rn.name"]);
+const TEXTUAL = new Set(["q","rp.q","at.q","nd.q","nd.vname","nd.id","edit.name","edit.eid","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","rp.retireId","nd.name","rn.name"]);
 root.addEventListener("input", e => {
   const b = e.target.dataset && e.target.dataset.bind; if (b && TEXTUAL.has(b)) bind(b, e.target, "input");
   const sid = e.target.dataset && e.target.dataset.sug;
