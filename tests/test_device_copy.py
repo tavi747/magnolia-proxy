@@ -104,3 +104,48 @@ async def test_takeover_ignores_chosen_ids(hass):
     res = await _copy(store, device_id, {DOOR: "binary_sensor.front"}, True)
     await hass.async_block_till_done()
     assert [store.proxy_entity_id(p) for p in res["created"]] == [DOOR, BATTERY]
+
+
+async def _copy_named(store, device_id, name):
+    return await async_copy_device(
+        store,
+        device_id,
+        name=name,
+        take_over_name=False,
+        entities=[DOOR],
+        take_over_ids=False,
+        energy_mode="source",
+    )
+
+
+async def test_own_name_keeps_source_name(hass):
+    """Without taking over the name, the real device is not renamed."""
+    store, device_id = await _setup(hass)
+    res = await _copy_named(store, device_id, " Front ")
+    assert res["device"]["name"] == "Front"
+    assert res["renamed_source_device"] is None
+    real = dr.async_get(hass).async_get(device_id)
+    assert (real.name, real.name_by_user) == ("Aqr", None)
+
+
+async def test_source_name_refused(hass):
+    """The real device's own name is refused before anything is created."""
+    store, device_id = await _setup(hass)
+    with pytest.raises(ValueError):
+        await _copy_named(store, device_id, "aqr")
+    assert store.list_devices() == []
+
+
+async def test_rename_replaces_name_set_in_ha(hass):
+    """Renaming in the panel wins over a name set on the HA device page."""
+    store, device_id = await _setup(hass)
+    res = await _copy_named(store, device_id, "Front")
+    await hass.async_block_till_done()
+    vid = res["device"]["id"]
+    dev_reg = dr.async_get(hass)
+    device = dev_reg.async_get_device(identifiers={(DOMAIN, vid)})
+    dev_reg.async_update_device(device.id, name_by_user="Custom")
+    await store.async_rename_device(vid, "Back")
+    await hass.async_block_till_done()
+    device = dev_reg.async_get(device.id)
+    assert (device.name, device.name_by_user) == ("Back", None)

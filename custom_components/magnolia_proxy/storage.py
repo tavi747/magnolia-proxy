@@ -556,6 +556,11 @@ class MagnoliaProxyStore:
         clean = (name or "").strip()
         if not clean:
             raise ValueError("Device name is required")
+        # A name set on the device's page in HA would hide the new one there.
+        dev_reg = dr.async_get(self.hass)
+        ha_device = dev_reg.async_get_device(identifiers={(DOMAIN, dev_id)})
+        if ha_device is not None and ha_device.name_by_user is not None:
+            dev_reg.async_update_device(ha_device.id, name_by_user=None)
         if clean == dev["name"]:
             return dev
         dev["name"] = clean

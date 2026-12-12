@@ -74,7 +74,7 @@ This is the quickest way to get started: pick a real device, and Magnolia Proxy 
 
 The options on this screen:
 
-- **Take over the device name.** The virtual device gets the real device's name, and the real device is renamed with *Source* at the end (here *Desk Meter Source*).
+- **Take over the device name.** The virtual device gets the real device's name, and the real device is renamed with *Source* at the end (here *Desk Meter Source*). Untick it to leave the real device's name alone and name the virtual device yourself: a free name such as *Desk Meter Proxy* is filled in, and you can change it to anything but the real device's name.
 - **Take over the entities' names and IDs.** Each proxy gets its source's name and entity ID, and the source is renamed with `_source` at the end. For example, the proxy becomes `sensor.desk_energy` and the real sensor becomes `sensor.desk_energy_source`. Your existing dashboards and automations then use the proxies **without any editing**. Untick it to leave the sources' IDs alone: each ticked entity then shows its proxy's new entity ID, which you can edit. The domain (such as `sensor.`) is fixed; clear the rest to go back to the suggested ID.
 - **Energy totals.** For energy sensors, choose whether the proxy's counter continues at the source's current reading, or starts from 0.
 - **Entities to proxy.** Untick any entity you don't need.
@@ -171,7 +171,7 @@ A moved proxy keeps its entity ID, history and energy total; only its Home Assis
 
 <img src="docs/screenshots/move-proxy.png" alt="Move Relay: to Veioza Birou or to Unassigned" width="460">
 
-**Renaming a device** (**Rename** on its page) also updates its Home Assistant device page and integration entry. Proxy entity IDs stay the same.
+**Renaming a device** (**Rename** on its page) also updates its Home Assistant device page and integration entry, replacing a name you set on that page. Proxy entity IDs stay the same.
 
 **Deleting a device** asks what happens to its proxies. **Keep entities** deletes only the device: its proxies move to Unassigned and keep their entity IDs, history and totals. **Delete** removes the device and its proxies.
 

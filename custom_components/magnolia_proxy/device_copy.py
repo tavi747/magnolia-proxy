@@ -117,7 +117,8 @@ async def async_copy_device(
     hide_sources hides each proxied source entity in Home Assistant.
 
     take_over_name gives the virtual device the real device's name and renames
-    the real device "<name> Source". take_over_ids gives each proxy its source's
+    the real device "<name> Source"; otherwise the real device keeps its name and
+    name must differ from it. take_over_ids gives each proxy its source's
     entity ID, renaming the source "<id>_source", so dashboards and automations
     follow the proxies. energy_mode ("source" or "zero") sets where energy
     proxies start; "source" falls back to zero for a source without a reading.
@@ -157,6 +158,8 @@ async def async_copy_device(
             proxy_ids[eid] = new_id
 
     v_name = real_name if take_over_name else (name or "").strip() or f"{real_name} Proxy"
+    if not take_over_name and v_name.lower() == real_name.strip().lower():
+        raise ValueError(f"The real device is already named {real_name}")
     # Read entity names before the real device is renamed.
     labels = {eid: entity_label(hass, eid, real_name) for eid in entities}
 

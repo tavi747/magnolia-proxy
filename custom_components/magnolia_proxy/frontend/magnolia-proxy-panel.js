@@ -1000,7 +1000,18 @@ function ndIds(s, real){
   }
   return out;
 }
-const ndReady = (s, ids) => !!s.ents.length && !!(s.takeName || s.vname.trim()) && (s.takeIds || !Object.values(ids).some(x => x.err));
+// The virtual device's suggested name when it doesn't take over the real one's:
+// "<name> Proxy", numbered if any device already has it.
+function ndNameSug(real){
+  const used = new Set([...(S.data.real_devices || []), ...S.data.devices].map(d => d.name.trim().toLowerCase()));
+  const base = `${real.name} Proxy`; let name = base;
+  for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} ${n}`;
+  return name;
+}
+const ndNameErr = (s, real) => s.takeName ? "" : !s.vname.trim() ? "Enter a name."
+  : s.vname.trim().toLowerCase() === real.name.trim().toLowerCase() ? "The real device has this name. Choose another, or take over its name." : "";
+const ndNameHint = (s, real) => { const err = ndNameErr(s, real); return err ? `<span class="bad">${esc(err)}</span>` : ""; };
+const ndReady = (s, ids, real) => !!s.ents.length && !ndNameErr(s, real) && (s.takeIds || !Object.values(ids).some(x => x.err));
 function ndIdHtml(s, e, x, i){
   return `<div class="ndid"><div class="eid"><label class="pre" for="nd-id-${i}">${esc(e.domain)}.</label><input type="text" id="nd-id-${i}" data-bind="nd.id" data-id="${esc(e.entity_id)}" value="${esc(s.ids[e.entity_id] ?? x.sug)}" placeholder="${esc(x.sug)}" aria-label="Entity ID of the ${esc(e.label)} proxy, after ${esc(e.domain)}." aria-describedby="nd-idh-${i}" aria-invalid="${!!x.err}" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done"></div>
     <p class="hint" id="nd-idh-${i}" aria-live="polite">${x.err ? `<span class="bad">${esc(x.err)}</span>` : ""}</p></div>`;
@@ -1015,7 +1026,8 @@ function updateNdIds(){
     if (s.ids[f.dataset.id] === undefined) f.value = x.sug;
     const h = root.getElementById(f.getAttribute("aria-describedby")); if (h) h.innerHTML = x.err ? `<span class="bad">${esc(x.err)}</span>` : "";
   });
-  const b = $('[data-act="do-new-device"]'); if (b) b.disabled = S.busy || !ndReady(s, ids);
+  const b = $('[data-act="do-new-device"]'); if (b) b.disabled = S.busy || !ndReady(s, ids, real);
+  const nh = root.getElementById("nd-vnh"); if (nh) { nh.innerHTML = ndNameHint(s, real); root.getElementById("nd-vname").setAttribute("aria-invalid", String(!!ndNameErr(s, real))); }
 }
 function rpListHtml(s){ return devListHtml(s, "rp.target", "rp-target"); }
 // Real devices grouped by area with the sheet's search applied (s.q, s.target).
@@ -1249,8 +1261,8 @@ function renderSheet(){
       const ids = ndIds(s, real);
       const anyEnergy = picked.some(e => srcMap()[e.entity_id]?.is_energy);
       body = `<label class="rc"><input type="checkbox" data-bind="nd.takeName" ${s.takeName?"checked":""}><span class="rd sq"></span><span><span class="rt">Take over the device name</span>
-          <span class="rs">This device is named <b>${esc(real.name)}</b>; the real device is renamed <b>${esc(real.name)} Source</b>.</span></span></label>` +
-        (s.takeName ? "" : `<div class="field nest"><label class="l" for="nd-vname">Name</label><input class="in" id="nd-vname" data-bind="nd.vname" value="${esc(s.vname)}" autocomplete="off"></div>`) +
+          <span class="rs">${s.takeName ? `This device is named <b>${esc(real.name)}</b>; the real device is renamed <b>${esc(real.name)} Source</b>. Untick to choose another name.` : `The real device stays named <b>${esc(real.name)}</b>. Choose this device&rsquo;s name below.`}</span></span></label>` +
+        (s.takeName ? "" : `<div class="field nest"><label class="l" for="nd-vname">Device name</label><input class="in" id="nd-vname" data-bind="nd.vname" value="${esc(s.vname)}" aria-describedby="nd-vnh" aria-invalid="${!!ndNameErr(s, real)}" autocomplete="off"><p class="hint" id="nd-vnh" aria-live="polite">${ndNameHint(s, real)}</p></div>`) +
         areaField(s) +
         `<label class="rc"><input type="checkbox" data-bind="nd.takeIds" ${s.takeIds?"checked":""}><span class="rd sq"></span><span><span class="rt">Take over the entities&rsquo; names and IDs</span>
           <span class="rs">${s.takeIds ? `Each proxy gets its source&rsquo;s name and entity ID, and the source is renamed with <span class="mono">_source</span> (e.g. <span class="mono">${esc(picked[0]?.entity_id || "switch.plug")}</span> &rarr; <span class="mono">${esc((picked[0]?.entity_id || "switch.plug") + "_source")}</span>), so dashboards and automations follow the proxies.` : "Proxies get their sources&rsquo; names and new entity IDs, which you can edit below; the sources keep theirs."}</span></span></label>` +
@@ -1264,7 +1276,7 @@ function renderSheet(){
             <span><span class="rt">${esc(e.label)} <span class="tag">${esc(e.domain)}</span>${e.energy?' <span class="tag ok">energy</span>':""}${e.entity_category?` <span class="tag">${esc(e.entity_category)}</span>`:""}${e.proxied?' <span class="tag warn">already proxied</span>':""}</span>
             <span class="rs"><span class="mono">${esc(e.entity_id)}</span>${e.state?` · ${esc(e.state)}`:""}</span></span></label>` + (!s.takeIds && ids[e.entity_id] ? ndIdHtml(s, e, ids[e.entity_id], i) : "")).join("") : `<div class="none">This device has no entities a proxy can mirror.</div>`) +
         `</fieldset>`;
-      const ok = ndReady(s, ids);
+      const ok = ndReady(s, ids, real);
       foot = `<button class="btn" data-act="nd-back">Back</button><button class="btn primary" data-act="do-new-device" ${(busy||!ok)?"disabled":""}>${busy?"Creating…":`Create with ${plural(picked.length,"proxy").replace("proxys","proxies")}`}</button>`;
     } else {
       const rds = S.data.real_devices || [];
@@ -1629,7 +1641,9 @@ const ACT = {
     s.ents = ndEntities(real).filter(e => !e.entity_category && !e.proxied).map(e => e.entity_id);
     s.ids = {};
     if (!s.areaTouched) s.area = (S.data.areas || []).some(a => a.id === real.area_id) ? real.area_id : "";
-    s.vname = s.vname || `${real.name} Proxy`; s.step = 2; s.scrollKeep = 0; render();
+    // Keep an edited name when coming back to the same device only.
+    if (s.vnameFor !== real.id) { s.vname = ndNameSug(real); s.vnameFor = real.id; }
+    s.step = 2; s.scrollKeep = 0; render();
   },
   "nd-back": () => { S.sheet.step = 1; S.sheet.error = null; render(); },
   "do-new-device": async () => {
