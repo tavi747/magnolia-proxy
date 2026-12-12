@@ -313,6 +313,7 @@ button.chip{border:0;min-height:36px}
 .brand .iconbtn{margin-left:-8px}
 /* Phone / narrow panel */
 #wrap[data-wide="0"] .bottombar{display:block;padding:10px calc(14px + var(--sr)) calc(12px + var(--sb)) calc(14px + var(--sl));border-top:1px solid var(--line);background:var(--surface)}
+#wrap[data-wide="0"] .bottombar:empty{display:none}
 #wrap[data-wide="0"] .bottombar .btn{width:100%;min-height:52px;font-size:16px}
 #wrap[data-wide="0"] .toast{bottom:calc(88px + var(--sb))}
 @media (max-width:420px){
@@ -1814,8 +1815,19 @@ function layoutTop(){
   }
   return Math.max(0, top);
 }
+// While a text field is focused (the on-screen keyboard is up), iOS shrinks the
+// visible area and scrolls the page to keep the field in view. Sizing from the
+// laid-out top then leaves a blank band between the panel's bottom and the
+// keyboard, so reach from where the panel is now to the visible bottom instead.
+function editing(){
+  const a = root.activeElement;
+  return !!a && (a.tagName === "TEXTAREA" || (a.tagName === "INPUT" && !/^(checkbox|radio|button|submit|range|color|file)$/.test(a.type)));
+}
 function fitHeight(){
-  const h = Math.round(innerHeight - layoutTop());
+  const vv = window.visualViewport;
+  const h = editing() && vv
+    ? Math.round(vv.offsetTop + vv.height - host.getBoundingClientRect().top)
+    : Math.round(innerHeight - layoutTop());
   if (h > 200) { const v = h + "px"; if (host.style.height !== v) host.style.height = v; }
 }
 // Once the panel fits, the page has nothing left to scroll; put back any
@@ -1824,6 +1836,9 @@ function onPageScroll(){
   fitHeight();
   if (scrollY > 0 && document.documentElement.scrollHeight <= innerHeight + 1) scrollTo(0, 0);
 }
+// Focus moves before the keyboard finishes; refit now and once it settles.
+// focusout fires before focus leaves, so wait a frame to see where it went.
+function onFocusChange(){ requestAnimationFrame(fitHeight); setTimeout(fitHeight, 350); }
 function measure(){ fitHeight(); wrap.dataset.wide = host.clientWidth >= 760 ? "1" : "0"; applyScreen(); }
 return {
   onHass(){ if (!started) { started = true; initialLoad(); } },
@@ -1831,10 +1846,14 @@ return {
   start(){
     if (!ro && typeof ResizeObserver !== "undefined") { ro = new ResizeObserver(measure); ro.observe(host); }
     addEventListener("resize", measure); addEventListener("orientationchange", measure); addEventListener("scroll", onPageScroll, { passive:true });
+    if (window.visualViewport) { visualViewport.addEventListener("resize", fitHeight); visualViewport.addEventListener("scroll", fitHeight); }
+    root.addEventListener("focusin", onFocusChange); root.addEventListener("focusout", onFocusChange);
     measure(); requestAnimationFrame(measure);
     if (!timer) timer = setInterval(refresh, 10000);
   },
-  stop(){ removeEventListener("resize", measure); removeEventListener("orientationchange", measure); removeEventListener("scroll", onPageScroll); if (timer) { clearInterval(timer); timer = null; } if (ro) { ro.disconnect(); ro = null; } },
+  stop(){ removeEventListener("resize", measure); removeEventListener("orientationchange", measure); removeEventListener("scroll", onPageScroll);
+    if (window.visualViewport) { visualViewport.removeEventListener("resize", fitHeight); visualViewport.removeEventListener("scroll", fitHeight); }
+    root.removeEventListener("focusin", onFocusChange); root.removeEventListener("focusout", onFocusChange); if (timer) { clearInterval(timer); timer = null; } if (ro) { ro.disconnect(); ro = null; } },
 };
 }
 
