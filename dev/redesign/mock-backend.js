@@ -76,6 +76,7 @@ const seed = () => ({
     domain: entity_id.split(".")[0],
     is_energy: device_class === "energy",
     renamable: entity_id !== "sensor.mains_voltage", // one source without a unique ID
+    hidden: false,
   })),
   switchHelpers: {}, // "domain:switch" -> its switch_as_x helper
 });
@@ -202,6 +203,15 @@ async function callApi(method, path, body) {
   if (failNext && method !== "GET") { failNext = false; MagnoliaMock.onFailChange && MagnoliaMock.onFailChange(false); throw err(500, "Simulated server error"); }
   let m;
   if (method === "GET" && path === "magnolia_proxy/state") return stateResponse();
+  if (method === "POST" && path === "magnolia_proxy/hide_sources") {
+    // Mirrors storage.hide_sources: every proxy's source still shown, if it is in the registry.
+    const hidden = [];
+    for (const eid of [...new Set(Object.values(db.proxies).map((p) => p.source_entity))].sort()) {
+      const src = sourceOf(eid); if (!src || !src.renamable || src.hidden) continue;
+      src.hidden = true; hidden.push(eid);
+    }
+    return { hidden };
+  }
   if (method === "POST" && path === "magnolia_proxy/devices" && body.copy_from) {
     // Mirrors device_copy.py: a virtual device with a proxy per chosen entity.
     const real = REAL_DEVICES.find((d) => d.id === body.copy_from); if (!real) throw err(400, "Unknown device");
@@ -220,7 +230,8 @@ async function callApi(method, path, body) {
       try {
         const r = await callApi("POST", "magnolia_proxy/proxies", { name: labels[eid], source_entity: eid, virtual_device_id: id,
           ...(src?.is_energy ? { energy_start: { mode: body.energy_mode || "source" } } : {}),
-          ...(body.take_over_ids ? { entity_id: eid, rename_source: eid + "_source" } : {}) });
+          ...(body.take_over_ids ? { entity_id: eid, rename_source: eid + "_source" } : {}),
+          ...(body.hide_sources ? { hide_source: true } : {}) });
         created.push(r.proxy);
       } catch (e) { failed.push({ entity_id: eid, error: e.body?.message || String(e) }); }
     }
@@ -316,6 +327,7 @@ async function callApi(method, path, body) {
     const id = rid("prx_");
     db.proxies[id] = { id, name: body.name.trim(), domain, source_entity: sourceEntity, virtual_device_id: vdev,
       ...(energy ? { energy } : {}), ...(entity_id_override ? { entity_id_override } : {}) };
+    if (body.hide_source && src.renamable) src.hidden = true;
     return { proxy: db.proxies[id] };
   }
   if ((m = path.match(/^magnolia_proxy\/proxies\/([^?]+)(?:\?(.*))?$/))) {
@@ -328,6 +340,8 @@ async function callApi(method, path, body) {
       const freed = proxyView(p, db.devices[p.virtual_device_id]?.name).entity_id;
       if (rename && (!src || !src.renamable)) throw err(400, `${p.source_entity} cannot be renamed: it has no unique ID, so it is not in the entity registry`);
       delete db.proxies[m[1]];
+      // Show the source again once no proxy mirrors it (mirrors storage.py).
+      if (src && !Object.values(db.proxies).some((o) => o.source_entity === p.source_entity)) src.hidden = false;
       if (!rename) return { deleted: true, source_entity: p.source_entity };
       const old = src.entity_id; src.entity_id = freed;
       for (const o of Object.values(db.proxies)) if (o.source_entity === old) o.source_entity = freed;

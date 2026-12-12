@@ -202,6 +202,9 @@ legend{padding:0}
 .rfoot{display:flex;gap:8px}
 .rfoot .btn{flex:1;min-height:48px}
 .rfoot .iconbtn{flex:none;width:48px;height:48px;border-radius:12px;border:1px solid var(--line)}
+.rfoot .iconbtn:disabled{opacity:.4}
+.hl{margin:0;padding:0 0 0 18px;font-size:14px;overflow-wrap:anywhere}
+.hl li{margin:0 0 4px}
 .bk{margin:0 0 18px}
 .bk .btn{width:100%}
 .bk-sum{list-style:none;margin:0 0 14px;padding:0}
@@ -374,6 +377,7 @@ const PANEL_HTML = `
       <div class="scroll" id="rscroll"><div id="railList"></div></div>
       <div class="rfoot"><button class="btn tonal" data-act="new-device">
         <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New device</button>
+        <button class="iconbtn" id="hideAllBtn" data-act="hide-open" aria-label="Hide all source entities" title="Hide all source entities"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a13 13 0 0 1-2.6 3.4M6.6 7.6C4.5 9 3 11 2.5 12c1 2 4.5 6 9.5 6 1.6 0 3-.4 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
         <button class="iconbtn" data-act="bk-open" aria-label="Backup and restore" title="Backup &amp; restore"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v4H4zM5 11v8h14v-8M10 15h4"/></svg></button></div>
     </section>
     <section class="screen" id="detailScreen" aria-label="Device detail">
@@ -467,6 +471,11 @@ function bySrcDevice(proxies){
   proxies.forEach(p => { const r = dm[p.source_entity], k = r ? r.id : ""; if (!m.has(k)) m.set(k, { id:k, dev:r || null, proxies:[] }); m.get(k).proxies.push(p); });
   return [...m.values()].sort((a, b) => !a.dev - !b.dev || (a.dev && b.dev ? a.dev.name.localeCompare(b.dev.name) : 0));
 }
+// Proxied sources Home Assistant still shows that can be hidden (registry entities).
+function unhiddenSources(){
+  const m = srcMap();
+  return [...new Set(allProxies().map(p => p.source_entity))].filter(e => m[e] && m[e].renamable && !m[e].hidden).sort();
+}
 function allProxies(){ return S.data ? [...S.data.devices.flatMap(d=>d.proxies), ...S.data.unassigned_proxies] : []; }
 function findProxy(id){ return allProxies().find(p => p.id === id); }
 function status(proxies){
@@ -518,6 +527,7 @@ function keepFocus(fn){
 /* ---------- rendering ---------- */
 function render(){
   keepFocus(() => { renderRail(); renderDetail(); renderSheet(); applyScreen(); });
+  const hb = $("#hideAllBtn"); if (hb) hb.disabled = !S.data || S.busy || !unhiddenSources().length;
   $("#app").dataset.busy = S.busy ? "1" : "0";
 }
 
@@ -855,6 +865,7 @@ function composerHtml(g){
         h += `<div class="field"><label class="l" for="cp-pid">Entity ID</label><input class="in mono" id="cp-pid" data-bind="comp.pid" value="${esc(c.pidTouched ? c.pid : info.defEid)}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${esc(info.defEid)}"><p class="hint" id="cp-pid-hint">${pidHint(src)}</p></div>`;
       }
     }
+    if (src.renamable && !src.hidden) h += `<label class="rc"><input type="checkbox" data-bind="comp.hide" ${c.hide?"checked":""}><span class="rd sq"></span><span><span class="rt">Hide the source entity</span><span class="rs">Home Assistant stops showing the source in dashboards and pickers; the proxy keeps mirroring it.</span></span></label>`;
   }
   if (src && src.is_energy) {
     h += `<fieldset><legend class="fl">Where does the counter start?</legend>
@@ -1174,6 +1185,8 @@ function renderSheet(){
         (anyEnergy ? `<fieldset ><legend class="fl">Energy totals</legend>
           ${radio("nd-energy","source",s.energy==="source","Continue at the source&rsquo;s current reading","The proxy&rsquo;s total picks up where the source is now.","nd.energy")}
           ${radio("nd-energy","zero",s.energy==="zero","Start from 0","Count only what is consumed from now on.","nd.energy")}</fieldset>` : "") +
+        `<label class="rc"><input type="checkbox" data-bind="nd.hide" ${s.hide?"checked":""}><span class="rd sq"></span><span><span class="rt">Hide the source entities</span>
+          <span class="rs">Home Assistant stops showing the proxied entities in dashboards and pickers; the proxies keep mirroring them.</span></span></label>` +
         `<fieldset class="rpc"><legend class="fl">Entities to proxy<span class="n">${picked.length} of ${ents.length}</span></legend>` +
           (ents.length ? ents.map(e => `<label class="rc"><input type="checkbox" data-bind="nd.ent" value="${esc(e.entity_id)}" ${s.ents.includes(e.entity_id)?"checked":""}><span class="rd sq"></span>
             <span><span class="rt">${esc(e.label)} <span class="tag">${esc(e.domain)}</span>${e.energy?' <span class="tag ok">energy</span>':""}${e.entity_category?` <span class="tag">${esc(e.entity_category)}</span>`:""}${e.proxied?' <span class="tag warn">already proxied</span>':""}</span>
@@ -1305,6 +1318,13 @@ function renderSheet(){
     }
   } else if (s.type === "backup") {
     ({ title, body, foot } = backupSheet(s, busy));
+  } else if (s.type === "hide-all") {
+    const list = unhiddenSources(), n = list.length;
+    title = "Hide all source entities";
+    body = n ? `<p>Home Assistant stops showing ${n === 1 ? "this entity" : `these ${n} entities`} in dashboards and pickers. Your proxies keep mirroring ${n === 1 ? "it" : "them"}, and you can show ${n === 1 ? "it" : "them"} again in Settings &rsaquo; Entities.</p>
+      <ul class="hl">${list.map(e => `<li class="mono">${esc(e)}</li>`).join("")}</ul>`
+      : `<p>Every source entity that can be hidden already is.</p>`;
+    foot = `<button class="btn" data-act="sheet-close">Cancel</button><button class="btn primary" data-act="do-hide-all" ${(busy||!n)?"disabled":""}>${busy?"Hiding…":n?`Hide ${plural(n,"entity").replace("entitys","entities")}`:"Nothing to hide"}</button>`;
   }
   const err = s.error ? `<div class="serr" role="alert">${esc(s.error)}</div>` : "";
   root.innerHTML = `<div class="scrim" data-act="sheet-close"></div>
@@ -1327,7 +1347,7 @@ function applyScreen(){
 /* ---------- data ---------- */
 function structSig(d){
   return JSON.stringify([d.devices.map(x => [x.id,x.name,x.model,x.area,x.proxies.map(p => [p.id,p.name,p.entity_id,p.source_entity,p.domain])]),
-    d.unassigned_proxies.map(p => [p.id,p.name,p.entity_id,p.source_entity,p.area]), (d.areas||[]).map(a => [a.id,a.name]), d.source_entities.map(s => s.entity_id), d.real_devices.map(r => [r.id, r.name, (r.entities||[]).map(e => e.entity_id)])]);
+    d.unassigned_proxies.map(p => [p.id,p.name,p.entity_id,p.source_entity,p.area]), (d.areas||[]).map(a => [a.id,a.name]), d.source_entities.map(s => s.entity_id + (s.hidden ? "~" : "")), d.real_devices.map(r => [r.id, r.name, (r.entities||[]).map(e => e.entity_id)])]);
 }
 function normalizeSel(){
   const ids = S.data.devices.map(d => d.id);
@@ -1399,7 +1419,7 @@ function goBack(){
   setTimeout(() => { const b = root.querySelector('.dev[aria-current="true"]'); b && b.focus({preventScroll:true}); }, 340);
 }
 function openComp(){
-  S.comp = { open:true, name:"", nameTouched:false, source:"", srcText:"", takeover:false, eid:"", eidTouched:false, pid:"", pidTouched:false, ren:"", renTouched:false, mode:"zero", hist:"", histItems:null, histUnit:null, histLoading:false, histErr:null };
+  S.comp = { open:true, name:"", nameTouched:false, source:"", srcText:"", takeover:false, eid:"", eidTouched:false, pid:"", pidTouched:false, ren:"", renTouched:false, mode:"zero", hist:"", histItems:null, histUnit:null, histLoading:false, histErr:null, hide:true };
   S.expanded = null; render();
   setTimeout(() => { const n = $("#cp-name"); if (n) { n.focus({preventScroll:true}); n.scrollIntoView({block:"center", behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto":"smooth"}); } }, 40);
 }
@@ -1464,6 +1484,14 @@ const ACT = {
       keep ? `Device deleted · ${plural(n,"proxy").replace("proxys","proxies")} moved to Unassigned` : "Device deleted", true);
     if (ok) { S.sheet = null; S.expanded = null; if (keep) S.sel = "unassigned"; else S.screen = "list"; render(); }
   },
+  "hide-open": () => openSheet({ type:"hide-all" }),
+  "do-hide-all": async () => {
+    let res = null;
+    const ok = await act(async () => { res = await api("POST", "magnolia_proxy/hide_sources", {}); }, null, true);
+    if (!ok) return;
+    closeSheet(); const n = (res.hidden || []).length;
+    toast(n ? `Hid ${plural(n,"source entity").replace("entitys","entities")}` : "Nothing to hide");
+  },
   "bk-open": () => openSheet({ type:"backup", mode:"merge", data:null, fileName:"", preview:null, loading:false }),
   "bk-pick": () => { const f = $("#bk-file"); if (f) { f.value = ""; f.click(); } },
   "bk-back": () => { const s = S.sheet; s.preview = null; s.data = null; s.error = null; render(); },
@@ -1490,7 +1518,7 @@ const ACT = {
     if (!S.data.devices.some(x => x.id === S.sel)) normalizeSel();
     render(); toast("Backup imported" + (parts.length ? ": " + parts.join(", ") : ""));
   },
-  "new-device": () => openSheet({ type:"new-device", name:"", area:"", areaTouched:false, mode:"empty", step:1, q:"", target:"", ents:[], takeName:true, takeIds:true, energy:"source", vname:"" }),
+  "new-device": () => openSheet({ type:"new-device", name:"", area:"", areaTouched:false, mode:"empty", step:1, q:"", target:"", ents:[], takeName:true, takeIds:true, energy:"source", vname:"", hide:true }),
   "nd-next": () => {
     const s = S.sheet, real = (S.data.real_devices || []).find(r => r.id === s.target); if (!real) return;
     // Pre-tick the main entities: not diagnostic/config, not already proxied.
@@ -1504,7 +1532,7 @@ const ACT = {
     const copy = s.mode === "copy" && s.step === 2;
     const ok = await act(async () => {
       res = await api("POST", "magnolia_proxy/devices", copy
-        ? { copy_from:s.target, name:s.vname.trim(), take_over_name:s.takeName, entities:s.ents, take_over_ids:s.takeIds, energy_mode:s.energy, area_id:s.area || null }
+        ? { copy_from:s.target, name:s.vname.trim(), take_over_name:s.takeName, entities:s.ents, take_over_ids:s.takeIds, energy_mode:s.energy, area_id:s.area || null, hide_sources:s.hide }
         : { name:(s.name || "").trim(), model:DEVICE_MODEL, area_id:s.area || null });
       newId = res.device.id;
     }, copy ? null : "Device created", true);
@@ -1530,6 +1558,7 @@ const ACT = {
     if (src.is_energy) body.energy_start = c.mode === "history" ? { mode:"history", entity_id:c.hist } : { mode:c.mode };
     if (info.takeover) { body.entity_id = c.eid.trim().toLowerCase(); if (c.ren.trim()) body.rename_source = c.ren.trim().toLowerCase(); }
     else if (info.ownId && c.pidTouched) body.entity_id = c.pid.trim().toLowerCase();
+    if (c.hide && src.renamable && !src.hidden) body.hide_source = true;
     const ok = await act(() => api("POST", "magnolia_proxy/proxies", body), "Proxy created");
     if (ok) { S.comp.open = false; render(); }
   },
@@ -1608,6 +1637,7 @@ function bind(path, el, type){
       break;
     }
     case "comp.mode": S.comp.mode = v; render(); break;
+    case "comp.hide": S.comp.hide = el.checked; break;
     case "comp.hist": { const was = !!seamlessHist(); S.comp.hist = v; if (S.comp.takeover && was !== !!seamlessHist()) render(); else updateComp(); break; }
     case "nd.mode": S.sheet.mode = v; render(); break;
     case "bk.mode": if (S.sheet.mode !== v) { S.sheet.mode = v; bkPreview(); } break;
@@ -1631,6 +1661,7 @@ function bind(path, el, type){
     }
     case "nd.takeName": S.sheet.takeName = el.checked; render(); break;
     case "nd.takeIds": S.sheet.takeIds = el.checked; render(); break;
+    case "nd.hide": S.sheet.hide = el.checked; break;
     case "nd.energy": S.sheet.energy = v; break;
     case "nd.vname": { S.sheet.vname = v; const b = $('[data-act="do-new-device"]'); if (b) b.disabled = !v.trim() || !S.sheet.ents.length || S.busy; break; }
     case "nd.ent": {
