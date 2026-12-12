@@ -40,6 +40,7 @@ def async_register_api(hass: HomeAssistant, store: MagnoliaProxyStore) -> None:
     hass.http.register_view(MagnoliaReplaceApplyView(hass, store))
     hass.http.register_view(MagnoliaExportView(hass, store))
     hass.http.register_view(MagnoliaImportView(hass, store))
+    hass.http.register_view(MagnoliaHideSourcesView(hass, store))
 
 
 class _BadRequest(Exception):
@@ -110,8 +111,10 @@ class MagnoliaStateView(_MagnoliaView):
                     "device_class": state.attributes.get("device_class"),
                     "unit_of_measurement": state.attributes.get("unit_of_measurement"),
                     "is_energy": is_energy_entity(self.hass, state.entity_id),
-                    # Only registry entities (with a unique ID) can be renamed.
+                    # Only registry entities (with a unique ID) can be renamed
+                    # or hidden.
                     "renamable": reg_entry is not None,
+                    "hidden": reg_entry is not None and reg_entry.hidden_by is not None,
                 }
             )
         # Old-style notifiers (notify.mobile_app_<phone>, ...) are actions, not
@@ -127,6 +130,7 @@ class MagnoliaStateView(_MagnoliaView):
                     "unit_of_measurement": None,
                     "is_energy": False,
                     "renamable": False,
+                    "hidden": False,
                 }
             )
         source_entities.sort(key=lambda item: item["entity_id"])
@@ -258,6 +262,7 @@ class MagnoliaDevicesView(_MagnoliaView):
                     take_over_ids=body.get("take_over_ids") is True,
                     energy_mode=self._str_field(body, "energy_mode", "source"),
                     area_id=area_id,
+                    hide_sources=body.get("hide_sources") is True,
                 )
             except (_BadRequest, ValueError) as exc:
                 return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)
@@ -342,6 +347,7 @@ class MagnoliaProxiesView(_MagnoliaView):
                 energy_start=energy_start,
                 entity_id=self._str_field(body, "entity_id") or None,
                 rename_source_to=self._str_field(body, "rename_source") or None,
+                hide_source=body.get("hide_source") is True,
             )
         except (_BadRequest, ValueError) as exc:
             return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)
@@ -582,3 +588,15 @@ class MagnoliaImportView(_MagnoliaView):
         except (_BadRequest, ValueError) as exc:
             return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)
         return self.json({"dry_run": dry_run, **result})
+
+
+class MagnoliaHideSourcesView(_MagnoliaView):
+    """Hide the source entities of all proxies in Home Assistant."""
+
+    url = "/api/magnolia_proxy/hide_sources"
+    name = "api:magnolia_proxy:hide_sources"
+
+    async def post(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        return self.json({"hidden": self.store.hide_sources()})

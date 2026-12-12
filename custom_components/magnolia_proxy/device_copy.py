@@ -109,8 +109,11 @@ async def async_copy_device(
     take_over_ids: bool,
     energy_mode: str,
     area_id: str | None = None,
+    hide_sources: bool = False,
 ) -> dict[str, Any]:
     """Create a virtual device with a proxy for each chosen entity of a real device.
+
+    hide_sources hides each proxied source entity in Home Assistant.
 
     take_over_name gives the virtual device the real device's name and renames
     the real device "<name> Source". take_over_ids gives each proxy its source's
@@ -176,6 +179,7 @@ async def async_copy_device(
                 energy_start=energy_start,
                 entity_id=eid if take_over_ids else None,
                 rename_source_to=f"{eid}{SOURCE_ENTITY_SUFFIX}" if take_over_ids else None,
+                hide_source=hide_sources,
             )
         except ValueError as exc:
             failed.append({"entity_id": eid, "error": str(exc)})

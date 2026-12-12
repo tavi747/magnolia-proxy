@@ -585,13 +585,16 @@ class MagnoliaProxyStore:
             for pid, proxy in self._proxies.items()
             if proxy.get("virtual_device_id") == dev_id
         ]
+        freed_sources: set[str] = set()
         for pid in own:
             if keep_proxies:
                 self._proxies[pid]["virtual_device_id"] = None
             else:
-                self._proxies.pop(pid, None)
+                freed_sources.add(self._proxies.pop(pid)["source_entity"])
                 self.energy.remove(pid)
         await self.async_save()
+        for source in freed_sources:
+            self._unhide_unused_source(source)
 
         entry = self.find_device_config_entry(dev_id)
         hub = self.find_host_entry(None) if keep_proxies else None
@@ -630,6 +633,7 @@ class MagnoliaProxyStore:
         energy_start: dict[str, Any] | None = None,
         entity_id: str | None = None,
         rename_source_to: str | None = None,
+        hide_source: bool = False,
     ) -> dict[str, Any]:
         """Create a domain-locked proxy, optionally attached to a virtual device.
 
@@ -642,6 +646,7 @@ class MagnoliaProxyStore:
         rename_source_to renames the source entity first, which frees its ID
         so the proxy can take it over (dashboards and automations that use
         the old ID then follow the proxy).
+        hide_source hides the source entity once the proxy exists.
         """
         virtual_device_id = virtual_device_id or None
         if virtual_device_id is not None and virtual_device_id not in self._devices:
@@ -734,7 +739,44 @@ class MagnoliaProxyStore:
             if reg_entry is not None and not reg_entry.icon:
                 ent_reg.async_update_entity(new_entity_id, icon=icon_from_source)
 
+        if hide_source:
+            self.hide_sources([source_entity])
+
         return record
+
+    def hide_sources(self, entity_ids: list[str] | None = None) -> list[str]:
+        """Hide source entities in Home Assistant; returns the ones hidden.
+
+        None means every proxy's source. Sources already hidden, and those
+        without a registry entry (no unique ID, or a notify action), are
+        skipped. They are hidden "by integration", which tells this store
+        that it may show them again once no proxy mirrors them.
+        """
+        if entity_ids is None:
+            entity_ids = sorted({p["source_entity"] for p in self._proxies.values()})
+        ent_reg = er.async_get(self.hass)
+        hidden: list[str] = []
+        for entity_id in entity_ids:
+            reg_entry = ent_reg.async_get(entity_id)
+            if reg_entry is None or reg_entry.hidden_by is not None:
+                continue
+            ent_reg.async_update_entity(
+                entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
+            )
+            hidden.append(entity_id)
+        return hidden
+
+    def _unhide_unused_source(self, entity_id: str) -> None:
+        """Show a source this integration hid again if no proxy mirrors it."""
+        if any(p["source_entity"] == entity_id for p in self._proxies.values()):
+            return
+        ent_reg = er.async_get(self.hass)
+        reg_entry = ent_reg.async_get(entity_id)
+        if (
+            reg_entry is not None
+            and reg_entry.hidden_by == er.RegistryEntryHider.INTEGRATION
+        ):
+            ent_reg.async_update_entity(entity_id, hidden_by=None)
 
     def _validate_entity_ids(
         self,
@@ -914,6 +956,7 @@ class MagnoliaProxyStore:
         if clean_name is not None and clean_name != proxy["name"]:
             proxy["name"] = clean_name
             changed = True
+        old_source = proxy["source_entity"]
         if source_changed:
             proxy["source_entity"] = source_entity
             changed = True
@@ -928,6 +971,8 @@ class MagnoliaProxyStore:
         if entry is not None:
             await self.hass.config_entries.async_reload(entry.entry_id)
 
+        if source_changed:
+            self._unhide_unused_source(old_source)
         return proxy
 
     async def async_move_proxy(
@@ -1094,6 +1139,7 @@ class MagnoliaProxyStore:
                 await self.hass.config_entries.async_reload(entry_id)
             source_entity = new_source_id
 
+        self._unhide_unused_source(source_entity)
         return {"deleted": True, "source_entity": source_entity}
 
     def ensure_device_in_registry(

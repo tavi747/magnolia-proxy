@@ -95,6 +95,7 @@ On a virtual device's page, select **Add proxy**. Give the proxy a name and choo
 
 - **Take over the source's name and ID.** Tick this to give the proxy the source's name and entity ID, while the source is renamed with a suffix such as `_source`. Both IDs are filled in for you and you can change them. Dashboards and automations that used the old ID then follow the proxy. The source must have a unique ID (be in the entity registry) to be renamed.
 - **Entity ID.** Without the takeover, the proxy's entity ID is suggested from its name and device, and you can type your own.
+- **Hide the source entity.** Ticked by default: once the proxy exists, the source is hidden in Home Assistant, so dashboards and entity pickers offer only the proxy. The proxy keeps mirroring it. Deleting the last proxy of a source, or pointing that proxy at another source, shows the source again (unless you hid it yourself). **Proxy an existing device** has the same option for all its entities.
 - **Icon.** A new proxy copies the source's current icon (its custom icon, if it has one). This is a one-time copy, so you can change the proxy's icon afterwards in Home Assistant.
 
 The **Preview** at the bottom tells you exactly what will happen before you select **Create proxy**.
@@ -176,9 +177,13 @@ A moved proxy keeps its entity ID, history and energy total; only its Home Assis
 
 **More room.** On a wide screen, hide the device list with the button next to the title (or press `[`) to give the device page the full width. The button at the top left of the page, or `[` again, brings it back. Press `/` to search devices and proxies.
 
+### Hide all source entities
+
+The eye button next to **New device** hides every source a proxy mirrors, after showing you the list. Use it for proxies made before the option above existed. Sources without a unique ID, and old-style notify actions, can't be hidden. To show a source again, go to **Settings › Entities**.
+
 ## Backup & restore
 
-The button next to **New device** opens **Backup & restore**.
+The box button next to **New device** opens **Backup & restore**.
 
 <img src="docs/screenshots/backup.png" alt="Backup & restore: Download backup and Choose backup file…" width="460">
 
@@ -209,13 +214,14 @@ Everything the panel does goes through a REST API under `/api/magnolia_proxy/`, 
 |---|---|
 | Panel state | `GET /api/magnolia_proxy/state` |
 | Create a virtual device | `POST /api/magnolia_proxy/devices` (`name`, `model`, `area_id`) |
-| Proxy an existing device | `POST /api/magnolia_proxy/devices` with `copy_from` |
+| Proxy an existing device | `POST /api/magnolia_proxy/devices` with `copy_from` (`hide_sources`: hide the proxied entities) |
 | Rename a device, set its proxy order | `PATCH /api/magnolia_proxy/devices/{id}` (`name`, `proxy_order`: every proxy of the device once; `main_proxy_id` in the device data names the main entity) |
 | Delete a device | `DELETE /api/magnolia_proxy/devices/{id}`; add `?keep_proxies=1` to keep its proxies as unassigned |
-| Create a proxy | `POST /api/magnolia_proxy/proxies` (`name`, `source_entity`, `virtual_device_id`, `entity_id`, `rename_source`, `energy_start`) |
+| Create a proxy | `POST /api/magnolia_proxy/proxies` (`name`, `source_entity`, `virtual_device_id`, `entity_id`, `rename_source`, `energy_start`, `hide_source`) |
 | Change or move a proxy | `PATCH /api/magnolia_proxy/proxies/{id}` (`virtual_device_id`: `null` to unassign) |
 | Delete a proxy | `DELETE /api/magnolia_proxy/proxies/{id}`; add `?rename_source=1` to give the source the proxy's ID |
 | Replace a device | `POST /api/magnolia_proxy/replace_plan` (`virtual_device_id`, `target_device_id`: plan the matches), then `POST /api/magnolia_proxy/replace_apply` (`match_state`, `remove`: proxy ID → the old source's new ID) |
+| Hide every proxy's source entity | `POST /api/magnolia_proxy/hide_sources` (returns the IDs it hid) |
 | Recorded energy meters to continue | `GET /api/magnolia_proxy/energy_history?unit=kWh` |
 | Backup | `GET /api/magnolia_proxy/export` |
 | Restore | `POST /api/magnolia_proxy/import` (`backup`, `mode`: `merge` or `replace`, `dry_run`) |
