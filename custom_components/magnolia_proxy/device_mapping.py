@@ -17,6 +17,13 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN, SUPPORTED_DOMAINS
+from .registry_devices import (
+    all_devices,
+    device_display_name,
+    device_hardware,
+    effective_area_id,
+    parent_device,
+)
 from .storage import (
     MagnoliaProxyStore,
     entity_unit,
@@ -381,9 +388,12 @@ def list_real_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     area_reg = ar.async_get(hass)
     results: list[dict[str, Any]] = []
 
-    for dev in dev_reg.devices.values():
+    for dev in all_devices(dev_reg):
         if any(ident[0] == DOMAIN for ident in dev.identifiers):
             continue
+        hardware = device_hardware(dev_reg, dev)
+        parent = parent_device(dev_reg, dev)
+        area_name = _area_name(area_reg, effective_area_id(dev_reg, dev))
         dev_entities = [
             {
                 "entity_id": e.entity_id,
@@ -402,11 +412,13 @@ def list_real_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
         results.append(
             {
                 "id": dev.id,
-                "name": dev.name_by_user or dev.name or dev.id,
-                "manufacturer": dev.manufacturer or "",
-                "model": dev.model or "",
-                "area": _area_name(area_reg, dev.area_id),
-                "area_id": dev.area_id if _area_name(area_reg, dev.area_id) else None,
+                "name": device_display_name(dev),
+                "manufacturer": hardware.manufacturer or "",
+                "model": hardware.model or "",
+                # A child device ("Part of ..."), e.g. one socket of a power strip.
+                "parent": device_display_name(parent) if parent is not None else None,
+                "area": area_name,
+                "area_id": effective_area_id(dev_reg, dev) if area_name else None,
                 "entities": dev_entities,
             }
         )

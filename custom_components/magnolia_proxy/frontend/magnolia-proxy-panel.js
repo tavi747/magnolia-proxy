@@ -963,7 +963,7 @@ function rpMatches(q){
   const words = (q||"").trim().toLowerCase().split(/\s+/).filter(Boolean);
   return (S.data.real_devices || []).filter(r => {
     if (!words.length) return true;
-    const hay = [r.name, r.area, r.manufacturer, r.model, ...(r.entities||[]).flatMap(e => [e.name, e.entity_id])].join(" ").toLowerCase();
+    const hay = [r.name, r.area, r.manufacturer, r.model, r.parent || "", ...(r.entities||[]).flatMap(e => [e.name, e.entity_id])].join(" ").toLowerCase();
     return words.every(w => hay.includes(w));
   });
 }
@@ -1048,7 +1048,7 @@ function devListHtml(s, bind, name){
       `${svg(P.chev,"chev")}<span>${a ? esc(a) : "No area"}</span><span class="n">${devs.length}</span>` +
       (sel ? `<span class="sel">${esc(sel.name)}</span>` : "") + `</button></legend>` +
       (open ? devs.map(r => radio(name, r.id, s.target===r.id, hl(r.name, hw),
-        `${esc([r.manufacturer, r.model].filter(Boolean).join(" · "))} · ${plural((r.entities||[]).length,"entity").replace("entitys","entities")}`, bind)).join("") : "") +
+        `${esc(r.parent ? `Part of ${r.parent}` : [r.manufacturer, r.model].filter(Boolean).join(" · "))} · ${plural((r.entities||[]).length,"entity").replace("entitys","entities")}`, bind)).join("") : "") +
       `</fieldset>`;
   }).join("");
 }

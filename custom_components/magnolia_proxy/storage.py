@@ -40,6 +40,7 @@ from .const import (
     SUPPORTED_DOMAINS,
 )
 from .energy_history import async_get_energy_history
+from .registry_devices import device_by_identifier
 
 
 ENERGY_SAVE_DELAY = 30
@@ -315,7 +316,7 @@ class MagnoliaProxyStore:
             dev_id = dev["id"]
             attached = self.ordered_device_proxies(dev_id)
             configured_entry = self.find_device_config_entry(dev_id)
-            ha_device = dev_reg.async_get_device(identifiers={(DOMAIN, dev_id)})
+            ha_device = device_by_identifier(dev_reg, (DOMAIN, dev_id))
             area_id = (
                 ha_device.area_id
                 if ha_device is not None and dev.get("pending_area_id") is None
@@ -558,7 +559,7 @@ class MagnoliaProxyStore:
             raise ValueError("Device name is required")
         # A name set on the device's page in HA would hide the new one there.
         dev_reg = dr.async_get(self.hass)
-        ha_device = dev_reg.async_get_device(identifiers={(DOMAIN, dev_id)})
+        ha_device = device_by_identifier(dev_reg, (DOMAIN, dev_id))
         if ha_device is not None and ha_device.name_by_user is not None:
             dev_reg.async_update_device(ha_device.id, name_by_user=None)
         if clean == dev["name"]:
@@ -1121,8 +1122,8 @@ class MagnoliaProxyStore:
         )
         if entity_id and new_entry is not None:
             device = (
-                dr.async_get(self.hass).async_get_device(
-                    identifiers={(DOMAIN, virtual_device_id)}
+                device_by_identifier(
+                    dr.async_get(self.hass), (DOMAIN, virtual_device_id)
                 )
                 if virtual_device_id
                 else None

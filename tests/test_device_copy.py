@@ -11,6 +11,7 @@ from custom_components.magnolia_proxy.const import (
     ENTRY_TYPE_HUB,
 )
 from custom_components.magnolia_proxy.device_copy import async_copy_device
+from custom_components.magnolia_proxy.registry_devices import device_by_identifier
 
 DOOR = "binary_sensor.door"
 BATTERY = "sensor.battery"
@@ -143,7 +144,7 @@ async def test_rename_replaces_name_set_in_ha(hass):
     await hass.async_block_till_done()
     vid = res["device"]["id"]
     dev_reg = dr.async_get(hass)
-    device = dev_reg.async_get_device(identifiers={(DOMAIN, vid)})
+    device = device_by_identifier(dev_reg, (DOMAIN, vid))
     dev_reg.async_update_device(device.id, name_by_user="Custom")
     await store.async_rename_device(vid, "Back")
     await hass.async_block_till_done()
