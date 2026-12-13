@@ -19,17 +19,17 @@ from .const import (
     ENTRY_TYPE_DEVICE,
     SUPPORTED_DOMAINS,
 )
+from .registry_devices import (
+    device_display_name,
+    device_hardware,
+    update_device_name_by_user,
+)
 from .storage import MagnoliaProxyStore, is_energy_entity
 
 _LOGGER = logging.getLogger(__name__)
 
 SOURCE_DEVICE_SUFFIX = "Source"
 SOURCE_ENTITY_SUFFIX = "_source"
-
-
-def device_display_name(device: dr.DeviceEntry) -> str:
-    """Return the name Home Assistant shows for a device."""
-    return device.name_by_user or device.name or device.id
 
 
 def entity_label(hass: HomeAssistant, entity_id: str, device_name: str) -> str:
@@ -165,7 +165,7 @@ async def async_copy_device(
 
     device = await store.async_create_device(
         name=v_name,
-        model=real.model or "Virtual Device",
+        model=device_hardware(dev_reg, real).model or "Virtual Device",
         trigger_discovery=False,
         area_id=area_id,
     )
@@ -174,8 +174,8 @@ async def async_copy_device(
         await store.async_trigger_device_discovery(device["id"])
 
     if take_over_name:
-        dev_reg.async_update_device(
-            real_device_id, name_by_user=f"{real_name} {SOURCE_DEVICE_SUFFIX}"
+        update_device_name_by_user(
+            dev_reg, real, f"{real_name} {SOURCE_DEVICE_SUFFIX}"
         )
 
     created: list[dict[str, Any]] = []

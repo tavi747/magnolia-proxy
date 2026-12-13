@@ -17,6 +17,7 @@ from custom_components.magnolia_proxy.const import (
     ENTRY_TYPE_HUB,
 )
 from custom_components.magnolia_proxy.device_copy import async_add_device_now
+from custom_components.magnolia_proxy.registry_devices import device_by_identifier
 
 
 async def _setup(hass):
@@ -138,7 +139,7 @@ async def test_roundtrip(hass, hass_client):
     listed = store.list_devices()
     assert listed[0]["area_id"] == area.id and listed[0]["added_to_ha"]
     assert [p["id"] for p in listed[0]["proxies"]] == [p2["id"], p1["id"]]
-    ha_dev = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, dev["id"])})
+    ha_dev = device_by_identifier(dr.async_get(hass), (DOMAIN, dev["id"]))
     assert er.async_get(hass).async_get("switch.garage_plug").device_id == ha_dev.id
 
     # Merge again: nothing to do.
@@ -254,7 +255,7 @@ async def test_replace_moves_off_removed_device(
     reg = er.async_get(hass).async_get("switch.my_plug")
     assert reg is not None and reg.unique_id == f"{p1['id']}_switch"
     assert hass.states.get("switch.my_plug").state == "on"
-    ha_dev = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, dev["id"])})
+    ha_dev = device_by_identifier(dr.async_get(hass), (DOMAIN, dev["id"]))
     assert reg.device_id == ha_dev.id
 
     # Non-admins are refused.

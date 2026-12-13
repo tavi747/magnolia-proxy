@@ -30,6 +30,7 @@ from homeassistant.loader import async_get_integration
 
 from .const import DOMAIN, SUPPORTED_DOMAINS
 from .device_copy import async_add_device_now
+from .registry_devices import device_by_identifier
 from .storage import MagnoliaProxyStore, is_proxy_entity, legacy_notify_action
 
 _LOGGER = logging.getLogger(__name__)
@@ -430,7 +431,7 @@ async def async_import_backup(
         dev = b_devices[dev_id]
         await store.async_rename_device(dev_id, dev["name"])
         devices[dev_id]["model"] = dev["model"]
-        ha_device = dev_reg.async_get_device(identifiers={(DOMAIN, dev_id)})
+        ha_device = device_by_identifier(dev_reg, (DOMAIN, dev_id))
         area_id = _resolve_area(hass, dev)
         if ha_device is not None:
             updates: dict[str, Any] = {}
