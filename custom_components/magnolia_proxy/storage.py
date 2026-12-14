@@ -26,6 +26,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
 from homeassistant.helpers.storage import Store
+from homeassistant.util import slugify
 
 from .const import (
     CONF_DEVICE_MODEL,
@@ -225,6 +226,10 @@ class EnergyStateStore:
 def _is_entity_rename(data: er.EventEntityRegistryUpdatedData) -> bool:
     """Return True if an entity registry update changed an entity ID."""
     return data["action"] == "update" and "old_entity_id" in data
+
+
+# Added to a source's ID when a proxy takes it over (device_copy uses it too).
+SOURCE_SUFFIX = "_source"
 
 
 class MagnoliaProxyStore:
@@ -1135,7 +1140,20 @@ class MagnoliaProxyStore:
         ent_reg = er.async_get(self.hass)
         domain = proxy["domain"]
         values = self.entity_id_part_values(proxy, reg_entry)
-        values["entity"] = name
+        # A name that is just an entity ID, written as one (e.g. "pz_shl_07"
+        # for switch.pz_shl_07), says nothing: leave the Entity part out.
+        # A real name like "Kettle" for switch.kettle stays.
+        id_like = {proxy["source_entity"].split(".", 1)[-1]}
+        id_like.add(next(iter(id_like)).removesuffix(SOURCE_SUFFIX))
+        if reg_entry is not None:
+            id_like.add(reg_entry.entity_id.split(".", 1)[1])
+        clean = name.strip()
+        id_name = clean in id_like and any(c == "_" or c.isdigit() for c in clean)
+        values["entity"] = None if id_name else name
+        if id_name and not any(
+            slugify(values.get(p) or "") for p in self._settings["entity_id_format"]
+        ):
+            values["entity"] = name  # nothing else to build it from
         object_id = format_object_id(
             domain, values, self._settings["entity_id_format"]
         )

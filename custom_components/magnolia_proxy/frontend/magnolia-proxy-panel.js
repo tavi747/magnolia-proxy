@@ -518,6 +518,14 @@ function fmtObjId(domain, vals, fmt = idFormat()){
   if (o.startsWith(domain + "_")) o = o.slice(domain.length + 1);
   return o || domain;
 }
+// The Entity part's text: a name that is just the source's ID written as one (e.g.
+// "pz_shl_07" for switch.pz_shl_07, not "Kettle" for switch.kettle) says nothing, so it is left out, unless no other part has a value.
+function entityPart(name, sourceId, vals, fmt = idFormat()){
+  const obj = (sourceId || "").split(".")[1] || "";
+  const t = String(name).trim();
+  if (!obj || t !== obj || !/[_\d]/.test(t)) return name;
+  return fmt.some(k => k !== "entity" && slug(vals[k] || "")) ? "" : name;
+}
 // domain.obj, or with _2, _3, ... added while taken.
 function freeId(domain, obj, taken){ let id = `${domain}.${obj}`; for (let n = 2; taken.has(id); n++) id = `${domain}.${obj}_${n}`; return id; }
 // Group proxies by their source entity's device, sorted by name; sources on no
@@ -908,7 +916,8 @@ function compInfo(g){
   info.hist = hist;
   info.takeover = takeoverOn();
   const ap = g.un ? {} : areaParts(g.area_id);
-  info.defEid = freeId(src.domain, fmtObjId(src.domain, { entity:c.name.trim() || "name", device:devName, area:ap.area, floor:ap.floor, parent_device:srcDevMap()[src.entity_id]?.parent_device }), usedIds());
+  const pv = { device:devName, area:ap.area, floor:ap.floor, parent_device:srcDevMap()[src.entity_id]?.parent_device };
+  info.defEid = freeId(src.domain, fmtObjId(src.domain, { ...pv, entity:entityPart(c.name.trim() || "name", src.entity_id, pv) }), usedIds());
   info.ownId = !(hist && hist.seamless) && !info.takeover;
   info.eid = (hist && hist.seamless) ? hist.entity_id : info.takeover ? (c.eid.trim().toLowerCase() || `${src.domain}.…`) : c.pidTouched ? c.pid.trim().toLowerCase() : info.defEid;
   const name = !!c.name.trim();
@@ -1040,7 +1049,7 @@ function ndIds(s, real){
   picked.forEach(e => { if (typed(e)) { const id = `${e.domain}.${typed(e)}`; count[id] = (count[id] || 0) + 1; } });
   const taken = new Set([...used, ...Object.keys(count)]);
   for (const e of picked) {
-    const sug = freeId(e.domain, fmtObjId(e.domain, { ...vals, entity:e.label }), taken);
+    const sug = freeId(e.domain, fmtObjId(e.domain, { ...vals, entity:entityPart(e.label, e.entity_id, vals) }), taken);
     const t = typed(e), id = t ? `${e.domain}.${t}` : sug;
     if (!t) taken.add(sug);
     out[e.entity_id] = { id, sug:sug.slice(e.domain.length + 1), err: !t ? "" : !VALID_EID.test(id) ? "Use only a-z, 0-9 and single underscores between them." : used.has(id) ? "Already in use." : count[id] > 1 ? "Used for two proxies." : "" };
