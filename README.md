@@ -207,6 +207,8 @@ The cog button next to **New device** opens **Settings**.
 
 - Parts without a value are left out.
 - A first part that just repeats the entity type is dropped: a proxy named *Switch* on the device *Living Room Brad 1* gets `switch.living_room_brad_1`, not `switch.switch_living_room_brad_1`.
+- A part that another part already contains is left out: a proxy named *Desk Lamp* on the device *Livingroom Desk Lamp* gets `light.livingroom_desk_lamp`, not `light.desk_lamp_livingroom_desk_lamp`.
+- A name that is just the source's entity ID (such as `pz_shl_07` for `switch.pz_shl_07`) is left out, unless no other part has a value.
 - If the ID is taken, `_2`, `_3`, … is added.
 
 The format applies to the suggested IDs when you add a proxy or proxy an existing device, and to the revert button of a proxy's entity ID. Proxies you already have keep their IDs until you rename them.

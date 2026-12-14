@@ -511,10 +511,17 @@ function areaParts(areaId){
   const f = a && a.floor_id ? (S.data.floors || []).find(x => x.id === a.floor_id) : null;
   return { area:a ? a.name : "", floor:f ? f.name : "" };
 }
+// Leave out a part another part already contains: name "Desk Lamp" on the device
+// "Livingroom Desk Lamp" gives livingroom_desk_lamp. Of two equal parts the first stays.
+function dropRepeated(parts){
+  const tok = parts.map(p => p.split("_"));
+  const has = (o, i) => { for (let k = 0; k + i.length <= o.length; k++) if (i.every((t, n) => o[k + n] === t)) return true; return false; };
+  return parts.filter((_, i) => !tok.some((o, j) => j !== i && has(o, tok[i]) && (o.length > tok[i].length || j < i)));
+}
 // The object ID (after the dot): the format's parts that have a value, joined.
 // A first token equal to the domain is dropped: switch.switch_desk -> switch.desk.
 function fmtObjId(domain, vals, fmt = idFormat()){
-  let o = fmt.map(k => slug(vals[k] || "")).filter(Boolean).join("_");
+  let o = dropRepeated(fmt.map(k => slug(vals[k] || "")).filter(Boolean)).join("_");
   if (o.startsWith(domain + "_")) o = o.slice(domain.length + 1);
   return o || domain;
 }
