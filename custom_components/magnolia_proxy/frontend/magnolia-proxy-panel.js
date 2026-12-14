@@ -324,6 +324,13 @@ button.chip{border:0;min-height:36px}
 .fmtadd ul{list-style:none;margin:8px 0 0;padding:0}
 .fmtadd li button{display:block;width:100%;text-align:left;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:var(--text);font:inherit;font-size:15px}
 .fmtadd li button:hover,.fmtadd li button:focus-visible{background:var(--mp-soft2)}
+.rsbox{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.rsbox .btn{margin-top:10px}
+.rslist{list-style:none;margin:10px 0 0;padding:0;max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.rslist li{padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px;overflow-wrap:anywhere}
+.rslist li:first-child{border-top:0}
+.rslist .mono{font-family:var(--mono)} .rslist .old{color:var(--text2);text-decoration:line-through}
+.rswarn{margin-top:10px;padding:10px 12px;border-radius:12px;border:1px solid color-mix(in srgb,var(--mp-warn) 55%,transparent);background:color-mix(in srgb,var(--mp-warn) 10%,transparent);font-size:14px}
 .fmtprev{margin-top:14px;padding:12px 14px;border-radius:12px;border:1px solid var(--line)}
 .fmtprev .pe{font-family:var(--mono);font-size:15px;overflow-wrap:anywhere;margin-top:4px}
 .tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--mp-soft2);color:var(--accent)}
@@ -1300,14 +1307,45 @@ function fmtPrevHtml(s){
     <p class="hint">A proxy named <b>${esc(FMT_SAMPLE.entity)}</b> of the device <b>${esc(FMT_SAMPLE.device)}</b> in <b>${esc(FMT_SAMPLE.area)}</b> (${esc(FMT_SAMPLE.floor)}), mirroring a socket of a <b>${esc(FMT_SAMPLE.parent_device)}</b>.</p>`;
 }
 const fmtChanged = s => s.fmt.join() !== idFormat().join();
+// Rename every proxy to the saved format: the renames are listed and confirmed first.
+function resetIdsHtml(s){
+  const r = s.reset, unsaved = fmtChanged(s);
+  const intro = `<div class="fl">Rename all proxies</div><p class="hint" style="margin:4px 0 0">Gives every existing proxy the entity ID the saved format gives it. You see the renames before anything changes.</p>`;
+  const btn = `<button class="btn" data-act="rs-ask" ${unsaved || S.busy || r?.busy ? "disabled" : ""}>${svg(P.revert)}Rename all proxies&hellip;</button>${unsaved ? `<p class="hint">Save the format first.</p>` : ""}`;
+  if (!r) return intro + btn;
+  if (r.busy) return intro + `<p class="hint" aria-live="polite">${r.apply ? "Renaming&hellip;" : "Checking the proxies&hellip;"}</p>`;
+  if (r.done !== undefined) return intro + `<p class="hint" role="status">${r.done ? `Renamed ${plural(r.done, "proxy").replace("proxys","proxies")}.` : "Nothing was renamed."}</p>` + btn;
+  if (!r.changes.length) return intro + `<p class="hint" role="status">Every proxy already has the entity ID the format gives it.</p>` + btn;
+  const rows = r.changes.map(c => `<li>${esc(c.name)}<br><span class="mono old">${esc(c.old)}</span> <span class="mono">&rarr; ${esc(c.new)}</span></li>`).join("");
+  return intro + `<div class="rswarn" role="alert">Rename ${plural(r.changes.length, "proxy").replace("proxys","proxies")}? Home Assistant moves their history to the new IDs. Dashboards, automations and scripts that use the old IDs need updating.</div>
+    <ul class="rslist">${rows}</ul>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" data-act="rs-cancel">Cancel</button><button class="btn danger solid" data-act="rs-apply">Rename ${plural(r.changes.length, "proxy").replace("proxys","proxies")}</button></div>`;
+}
+function updateResetIds(focusSel){
+  const b = $("#rs-box"); if (!b || !S.sheet) return; b.innerHTML = resetIdsHtml(S.sheet);
+  if (focusSel) { const el = root.querySelector(focusSel); if (el) el.focus(); }
+}
+async function resetIds(apply){
+  const s = S.sheet; s.reset = { busy:true, apply }; updateResetIds();
+  let res = null;
+  try { res = await api(apply ? "POST" : "GET", "magnolia_proxy/reset_entity_ids"); }
+  catch (e) { if (S.sheet === s) { s.reset = null; s.error = errMsg(e); render(); } return; }
+  if (S.sheet !== s) return;
+  if (apply) {
+    s.reset = { done:res.changes.length };
+    try { await load(); } catch (_) { /* refreshed on the next poll */ }
+    render(); if (res.changes.length) toast(`Renamed ${plural(res.changes.length, "proxy").replace("proxys","proxies")}`);
+  } else { s.reset = { changes:res.changes }; updateResetIds(res.changes.length ? '[data-act="rs-cancel"]' : '[data-act="rs-ask"]'); }
+}
 function settingsSheet(s, busy){
   const title = "Settings";
   const body = `<div class="fl">Entity ID format for new proxies</div>
     <p class="hint" style="margin:4px 0 12px">New proxies get an entity ID built from these parts, in this order. Parts without a value are left out, and a first part that just repeats the entity type is dropped (<span class="mono">switch.switch_desk</span> becomes <span class="mono">switch.desk</span>). If the ID is taken, <span class="mono">_2</span>, <span class="mono">_3</span>&hellip; is added. It only applies when a proxy is created or its ID is reset to the default; you can still edit each ID.</p>
     <div id="fmt-box">${fmtChipsHtml(s)}</div>
-    <div class="fmtprev" id="fmt-prev" aria-live="polite">${fmtPrevHtml(s)}</div>`;
+    <div class="fmtprev" id="fmt-prev" aria-live="polite">${fmtPrevHtml(s)}</div>
+    <div class="rsbox" id="rs-box">${resetIdsHtml(s)}</div>`;
   const isDefault = s.fmt.join() === DEFAULT_ID_FORMAT.join();
-  const foot = `<button class="btn ghost" data-act="fmt-reset" ${isDefault || busy ? "disabled" : ""}>Reset</button><span style="flex:1"></span><button class="btn" data-act="sheet-close">Cancel</button><button class="btn primary" data-act="do-settings" ${busy || !fmtChanged(s) ? "disabled" : ""}>${busy ? "Saving…" : "Save"}</button>`;
+  const foot = `<button class="btn ghost" data-act="fmt-reset" ${isDefault || busy ? "disabled" : ""}>Reset</button><span style="flex:1"></span><button class="btn" data-act="sheet-close">${fmtChanged(s) ? "Cancel" : "Close"}</button><button class="btn primary" data-act="do-settings" ${busy || !fmtChanged(s) ? "disabled" : ""}>${busy ? "Saving…" : "Save"}</button>`;
   return { title, body, foot };
 }
 // Redraw the chips, the example and the buttons in place, keeping focus.
@@ -1317,6 +1355,8 @@ function updateFmt(focusSel){
   const box = $("#fmt-box"); if (box) box.innerHTML = fmtChipsHtml(s);
   const pv = $("#fmt-prev"); if (pv) pv.innerHTML = fmtPrevHtml(s);
   const f = $(".sfoot"); if (f) f.innerHTML = settingsSheet(s, S.busy).foot;
+  if (s.reset && !s.reset.busy) s.reset = null; // the format changed: plan again
+  const rb = $("#rs-box"); if (rb) rb.innerHTML = resetIdsHtml(s);
   if (focusSel) { const el = root.querySelector(focusSel); if (el) el.focus(); } else if (fid) focusByFid(fid);
 }
 function fmtMove(k, delta){
@@ -1696,6 +1736,9 @@ const ACT = {
   "hide-open": () => openSheet({ type:"hide-all" }),
   "set-open": () => openSheet({ type:"settings", fmt:[...idFormat()], adding:false, q:"" }),
   "fmt-rm": el => fmtRemove(el.dataset.part),
+  "rs-ask": () => resetIds(false),
+  "rs-apply": () => resetIds(true),
+  "rs-cancel": () => { S.sheet.reset = null; updateResetIds('[data-act="rs-ask"]'); },
   "fmt-add-open": () => { const s = S.sheet; s.adding = !s.adding; s.q = ""; updateFmt(s.adding ? "#fmt-q" : '[data-act="fmt-add-open"]'); },
   "fmt-add": el => {
     const s = S.sheet, k = el.dataset.part; if (!ID_PARTS.some(([p]) => p === k) || s.fmt.includes(k)) return;
@@ -1705,7 +1748,7 @@ const ACT = {
   "do-settings": async () => {
     const s = S.sheet;
     const ok = await act(() => api("PATCH", "magnolia_proxy/settings", { entity_id_format:s.fmt }), null, true);
-    if (ok) { closeSheet(); toast("Settings saved"); }
+    if (ok && S.sheet === s) { s.reset = null; render(); toast("Settings saved"); }
   },
   "do-hide-all": async () => {
     let res = null;

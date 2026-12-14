@@ -1060,6 +1060,45 @@ class MagnoliaProxyStore:
                 return
             await asyncio.sleep(0.1)
 
+    def plan_entity_id_reset(self) -> list[dict[str, Any]]:
+        """List the renames that give every proxy its default entity ID.
+
+        Proxies already on their default, and those not added to Home
+        Assistant yet, are left out. Two proxies never get the same new ID.
+        """
+        ent_reg = er.async_get(self.hass)
+        changes: list[dict[str, Any]] = []
+        planned: set[str] = set()
+        for proxy in sorted(self._proxies.values(), key=lambda p: p["name"].lower()):
+            current = self.proxy_entity_id(proxy)
+            reg_entry = ent_reg.async_get(current) if current else None
+            if reg_entry is None:
+                continue
+            new = self._format_entity_id(
+                proxy, reg_entry.name or proxy["name"], reg_entry, planned
+            )
+            planned.add(new)
+            if new != current:
+                changes.append(
+                    {"id": proxy["id"], "name": proxy["name"], "old": current, "new": new}
+                )
+        return changes
+
+    async def async_reset_entity_ids(self) -> list[dict[str, Any]]:
+        """Rename every proxy to its default entity ID; returns the renames made."""
+        done: list[dict[str, Any]] = []
+        for change in self.plan_entity_id_reset():
+            proxy = self._proxies.get(change["id"])
+            # An earlier rename can free or take an ID: check again.
+            if proxy is None or self.proxy_entity_id(proxy) != change["old"]:
+                continue
+            try:
+                await self.async_update_proxy(change["id"], entity_id=change["new"])
+            except ValueError:
+                continue
+            done.append(change)
+        return done
+
     def default_proxy_entity_id(self, proxy_id: str, name: str | None = None) -> str:
         """Return this proxy's default entity ID, from the entity ID format.
 
@@ -1086,10 +1125,12 @@ class MagnoliaProxyStore:
         proxy: dict[str, Any],
         name: str,
         reg_entry: er.RegistryEntry | None = None,
+        reserved: set[str] | None = None,
     ) -> str:
         """Return a free entity ID for a proxy named name, from the format.
 
         reg_entry is the proxy's own registry entry, whose ID counts as free.
+        reserved holds IDs to treat as taken too.
         """
         ent_reg = er.async_get(self.hass)
         domain = proxy["domain"]
@@ -1101,6 +1142,8 @@ class MagnoliaProxyStore:
         own = reg_entry.entity_id if reg_entry is not None else None
 
         def in_use(candidate: str) -> bool:
+            if reserved and candidate in reserved:
+                return True
             if candidate == own:
                 return False
             obj = candidate.split(".", 1)[1]

@@ -209,7 +209,9 @@ The cog button next to **New device** opens **Settings**.
 - A first part that just repeats the entity type is dropped: a proxy named *Switch* on the device *Living Room Brad 1* gets `switch.living_room_brad_1`, not `switch.switch_living_room_brad_1`.
 - If the ID is taken, `_2`, `_3`, … is added.
 
-The format applies to the suggested IDs when you add a proxy or proxy an existing device, and to the revert button of a proxy's entity ID. Proxies you already have keep their IDs.
+The format applies to the suggested IDs when you add a proxy or proxy an existing device, and to the revert button of a proxy's entity ID. Proxies you already have keep their IDs until you rename them.
+
+**Rename all proxies** (under the format, once it is saved) gives every existing proxy the ID the format gives it. It first lists each rename (old ID → new ID) and changes nothing until you confirm. Home Assistant moves each proxy's history to its new ID; dashboards, automations and scripts that use the old IDs need updating. Proxies already on their format ID are left out.
 
 ## Supported entity types
 
@@ -240,6 +242,7 @@ Everything the panel does goes through a REST API under `/api/magnolia_proxy/`, 
 | Hide every proxy's source entity | `POST /api/magnolia_proxy/hide_sources` (returns the IDs it hid) |
 | Recorded energy meters to continue | `GET /api/magnolia_proxy/energy_history?unit=kWh` |
 | Settings | `GET` / `PATCH /api/magnolia_proxy/settings` (`entity_id_format`: a list of `entity`, `area`, `device`, `floor`, `parent_device`, with `entity`) |
+| Rename every proxy to the format | `GET /api/magnolia_proxy/reset_entity_ids` lists the renames; `POST` makes them |
 | Backup | `GET /api/magnolia_proxy/export` |
 | Restore | `POST /api/magnolia_proxy/import` (`backup`, `mode`: `merge` or `replace`, `dry_run`) |
 

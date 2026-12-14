@@ -204,3 +204,36 @@ async def test_api(hass, hass_client):
     assert resp.status == 400
     resp = await client.get("/api/magnolia_proxy/proxies/nope/default_entity_id")
     assert resp.status == 400
+
+
+async def test_reset_all_entity_ids(hass, hass_client):
+    """Every proxy is renamed to the format's ID; a preview changes nothing."""
+    store = await _setup(hass)
+    dev = await store.async_create_device("Office")
+    a = await store.async_create_proxy(
+        "Switch", "switch.plug", dev["id"], entity_id="switch.custom_a"
+    )
+    b = await store.async_create_proxy(
+        "Switch", "switch.kettle", dev["id"], entity_id="switch.custom_b"
+    )
+    c = await store.async_create_proxy("Lamp", "switch.plug", None)
+    await hass.async_block_till_done()
+    assert store.proxy_entity_id(c) == "switch.lamp"
+
+    client = await hass_client()
+    resp = await client.get("/api/magnolia_proxy/reset_entity_ids")
+    changes = (await resp.json())["changes"]
+    assert sorted((x["old"], x["new"]) for x in changes) == [
+        ("switch.custom_a", "switch.office"),
+        ("switch.custom_b", "switch.office_2"),
+    ]
+    assert store.proxy_entity_id(a) == "switch.custom_a"
+
+    resp = await client.post("/api/magnolia_proxy/reset_entity_ids")
+    assert len((await resp.json())["changes"]) == 2
+    await hass.async_block_till_done()
+    assert {store.proxy_entity_id(a), store.proxy_entity_id(b)} == {
+        "switch.office",
+        "switch.office_2",
+    }
+    assert store.plan_entity_id_reset() == []

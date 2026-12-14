@@ -44,6 +44,7 @@ def async_register_api(hass: HomeAssistant, store: MagnoliaProxyStore) -> None:
     hass.http.register_view(MagnoliaImportView(hass, store))
     hass.http.register_view(MagnoliaHideSourcesView(hass, store))
     hass.http.register_view(MagnoliaSettingsView(hass, store))
+    hass.http.register_view(MagnoliaResetEntityIdsView(hass, store))
 
 
 class _BadRequest(Exception):
@@ -664,3 +665,24 @@ class MagnoliaSettingsView(_MagnoliaView):
         except (_BadRequest, ValueError) as err:
             return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
         return self.json({"settings": settings})
+
+
+class MagnoliaResetEntityIdsView(_MagnoliaView):
+    """Every proxy's entity ID back to its default, from the format in Settings.
+
+    GET lists the renames it would make; POST makes them and lists them.
+    Proxies already on their default are left out.
+    """
+
+    url = "/api/magnolia_proxy/reset_entity_ids"
+    name = "api:magnolia_proxy:reset_entity_ids"
+
+    async def get(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        return self.json({"changes": self.store.plan_entity_id_reset()})
+
+    async def post(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        return self.json({"changes": await self.store.async_reset_entity_ids()})

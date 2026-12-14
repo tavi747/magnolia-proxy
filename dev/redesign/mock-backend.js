@@ -209,6 +209,20 @@ async function callApi(method, path, body) {
   if (failNext && method !== "GET") { failNext = false; MagnoliaMock.onFailChange && MagnoliaMock.onFailChange(false); throw err(500, "Simulated server error"); }
   let m;
   if (method === "GET" && path === "magnolia_proxy/state") return stateResponse();
+  if (path === "magnolia_proxy/reset_entity_ids") {
+    // Rough mirror of storage.plan_entity_id_reset: entity and device parts only.
+    const all = Object.values(db.proxies), cur = (p) => proxyView(p, db.devices[p.virtual_device_id]?.name).entity_id;
+    const taken = new Set([...db.sources.map((x) => x.entity_id), ...all.map(cur)]), changes = [];
+    for (const p of [...all].sort((x, y) => x.name.localeCompare(y.name))) {
+      const old = cur(p); taken.delete(old);
+      const parts = SETTINGS.entity_id_format.map((k) => slug(k === "entity" ? p.name : k === "device" ? db.devices[p.virtual_device_id]?.name || "" : "")).filter(Boolean);
+      let obj = parts.join("_"); if (obj.startsWith(p.domain + "_")) obj = obj.slice(p.domain.length + 1);
+      let id = `${p.domain}.${obj || p.domain}`; for (let n = 2; taken.has(id); n++) id = `${p.domain}.${obj}_${n}`;
+      taken.add(id); if (id !== old) changes.push({ id: p.id, name: p.name, old, new: id });
+    }
+    if (method === "POST") changes.forEach((c) => { db.proxies[c.id].entity_id_override = c.new; });
+    return { changes };
+  }
   if (method === "PATCH" && path === "magnolia_proxy/settings") {
     // Mirrors naming.clean_settings.
     const f = body.entity_id_format, parts = ["entity", "area", "device", "floor", "parent_device"];
