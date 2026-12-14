@@ -237,3 +237,20 @@ async def test_reset_all_entity_ids(hass, hass_client):
         "switch.office_2",
     }
     assert store.plan_entity_id_reset() == []
+
+
+async def test_a_name_that_is_the_source_id_is_left_out(hass):
+    """A proxy named like its source's ID (pz_shl_07) gets only the other parts."""
+    store = await _setup(hass)
+    hass.states.async_set("switch.pz_shl_07", "off")
+    dev = await store.async_create_device("Livingroom Plug Bed")
+    p = await store.async_create_proxy("pz_shl_07", "switch.pz_shl_07", dev["id"])
+    await hass.async_block_till_done()
+    assert store.proxy_entity_id(p) == "switch.livingroom_plug_bed"
+    assert store.default_proxy_entity_id(p["id"]) == "switch.livingroom_plug_bed"
+    assert store.plan_entity_id_reset() == []
+
+    # Without any other part, the name is used after all.
+    q = await store.async_create_proxy("plug", "switch.plug", None)
+    await hass.async_block_till_done()
+    assert store.proxy_entity_id(q) == "switch.plug_2"
