@@ -46,6 +46,18 @@ def parent_device(dev_reg: dr.DeviceRegistry, device: Any) -> Any | None:
     return dev_reg.async_get(parent_id) if parent_id else None
 
 
+def parent_device_name(dev_reg: dr.DeviceRegistry, device: Any) -> str | None:
+    """Return the name of a device's parent: the main device of a child device,
+    or else the device it connects through (via_device), if any.
+
+    This is the "Parent device" part of an entity ID format.
+    """
+    parent = parent_device(dev_reg, device)
+    if parent is None and getattr(device, "via_device_id", None):
+        parent = dev_reg.async_get(device.via_device_id)
+    return device_display_name(parent) if parent is not None else None
+
+
 def device_hardware(dev_reg: dr.DeviceRegistry, device: Any) -> Any:
     """Return the device that holds manufacturer and model: a child's parent."""
     return parent_device(dev_reg, device) or device

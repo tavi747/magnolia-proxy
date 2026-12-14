@@ -24,6 +24,7 @@ from homeassistant.core import (
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import floor_registry as fr
 from homeassistant.helpers.storage import Store
 
 from .const import (
@@ -40,7 +41,12 @@ from .const import (
     SUPPORTED_DOMAINS,
 )
 from .energy_history import async_get_energy_history
-from .registry_devices import device_by_identifier
+from .naming import available_entity_id, clean_settings, format_object_id
+from .registry_devices import (
+    device_by_identifier,
+    device_display_name,
+    parent_device_name,
+)
 
 
 ENERGY_SAVE_DELAY = 30
@@ -232,6 +238,7 @@ class MagnoliaProxyStore:
         )
         self._devices: dict[str, dict[str, Any]] = {}
         self._proxies: dict[str, dict[str, Any]] = {}
+        self._settings: dict[str, Any] = clean_settings({}, {})
         self.energy = EnergyStateStore(hass)
         # Source IDs this store is renaming itself; it follows those renames
         # in its own flow, so the registry listener leaves them alone.
@@ -244,6 +251,10 @@ class MagnoliaProxyStore:
         data = await self._store.async_load() or {}
         self._devices = dict(data.get("devices", {}))
         self._proxies = dict(data.get("proxies", {}))
+        try:
+            self._settings = clean_settings({}, data.get("settings") or {})
+        except ValueError:
+            self._settings = clean_settings({}, {})
 
     async def async_save(self) -> None:
         """Write current virtual devices and proxy definitions to disk."""
@@ -251,8 +262,20 @@ class MagnoliaProxyStore:
             {
                 "devices": self._devices,
                 "proxies": self._proxies,
+                "settings": self._settings,
             }
         )
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        """The panel's settings, with a value for each of them."""
+        return {**self._settings, "entity_id_format": list(self._settings["entity_id_format"])}
+
+    async def async_update_settings(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Change the settings given in data; raises ValueError on a bad value."""
+        self._settings = clean_settings(data, self._settings)
+        await self.async_save()
+        return self.settings
 
     @callback
     def async_follow_source_renames(self) -> None:
@@ -708,6 +731,10 @@ class MagnoliaProxyStore:
             self.energy.set_start(proxy_id, seed)
         await self.async_save()
 
+        if desired_id is None and takeover_object_id is None:
+            # No ID chosen: the entity ID format gives one.
+            desired_id = self._format_entity_id(record, clean_name)
+
         entry = self.find_host_entry(virtual_device_id)
         claim_object_id = takeover_object_id or (
             desired_id.split(".", 1)[1] if desired_id else None
@@ -1033,8 +1060,47 @@ class MagnoliaProxyStore:
                 return
             await asyncio.sleep(0.1)
 
+    def plan_entity_id_reset(self) -> list[dict[str, Any]]:
+        """List the renames that give every proxy its default entity ID.
+
+        Proxies already on their default, and those not added to Home
+        Assistant yet, are left out. Two proxies never get the same new ID.
+        """
+        ent_reg = er.async_get(self.hass)
+        changes: list[dict[str, Any]] = []
+        planned: set[str] = set()
+        for proxy in sorted(self._proxies.values(), key=lambda p: p["name"].lower()):
+            current = self.proxy_entity_id(proxy)
+            reg_entry = ent_reg.async_get(current) if current else None
+            if reg_entry is None:
+                continue
+            new = self._format_entity_id(
+                proxy, reg_entry.name or proxy["name"], reg_entry, planned
+            )
+            planned.add(new)
+            if new != current:
+                changes.append(
+                    {"id": proxy["id"], "name": proxy["name"], "old": current, "new": new}
+                )
+        return changes
+
+    async def async_reset_entity_ids(self) -> list[dict[str, Any]]:
+        """Rename every proxy to its default entity ID; returns the renames made."""
+        done: list[dict[str, Any]] = []
+        for change in self.plan_entity_id_reset():
+            proxy = self._proxies.get(change["id"])
+            # An earlier rename can free or take an ID: check again.
+            if proxy is None or self.proxy_entity_id(proxy) != change["old"]:
+                continue
+            try:
+                await self.async_update_proxy(change["id"], entity_id=change["new"])
+            except ValueError:
+                continue
+            done.append(change)
+        return done
+
     def default_proxy_entity_id(self, proxy_id: str, name: str | None = None) -> str:
-        """Return the entity ID Home Assistant would give this proxy by default.
+        """Return this proxy's default entity ID, from the entity ID format.
 
         name previews an unsaved proxy name. An ID another entity uses gets a
         _2, _3, ... suffix; the proxy's own current ID counts as free.
@@ -1052,40 +1118,89 @@ class MagnoliaProxyStore:
             )
         # A name set on the entity in Home Assistant wins over the proxy's.
         base_name = reg_entry.name or (name or "").strip() or proxy["name"]
-        reserved: set[str] = set()
-        if proxy["domain"] == "notify":
-            # A notify proxy's action is named after its entity ID.
-            reserved = {
-                f"notify.{action}"
-                for action in self.hass.services.async_services().get("notify", {})
-            } - {reg_entry.entity_id}
+        return self._format_entity_id(proxy, base_name, reg_entry)
 
-        if (regenerate := getattr(ent_reg, "async_regenerate_entity_id", None)) is not None:
-            try:
-                # Follows the user's entity ID format. Passing the name skips a
-                # custom ID chosen at creation, which the registry remembers.
-                return regenerate(
-                    reg_entry, name=base_name, reserved_entity_ids=reserved
-                )
-            except TypeError:
-                pass  # Older Home Assistant: no name argument.
+    def _format_entity_id(
+        self,
+        proxy: dict[str, Any],
+        name: str,
+        reg_entry: er.RegistryEntry | None = None,
+        reserved: set[str] | None = None,
+    ) -> str:
+        """Return a free entity ID for a proxy named name, from the format.
 
+        reg_entry is the proxy's own registry entry, whose ID counts as free.
+        reserved holds IDs to treat as taken too.
+        """
+        ent_reg = er.async_get(self.hass)
+        domain = proxy["domain"]
+        values = self.entity_id_part_values(proxy, reg_entry)
+        values["entity"] = name
+        object_id = format_object_id(
+            domain, values, self._settings["entity_id_format"]
+        )
+        own = reg_entry.entity_id if reg_entry is not None else None
+
+        def in_use(candidate: str) -> bool:
+            if reserved and candidate in reserved:
+                return True
+            if candidate == own:
+                return False
+            obj = candidate.split(".", 1)[1]
+            return (
+                ent_reg.async_get(candidate) is not None
+                or self.hass.states.get(candidate) is not None
+                # A notify proxy's action is named after its entity ID.
+                or (domain == "notify" and self.hass.services.has_service(domain, obj))
+            )
+
+        return available_entity_id(domain, object_id, in_use)
+
+    def entity_id_part_values(
+        self, proxy: dict[str, Any], reg_entry: er.RegistryEntry | None
+    ) -> dict[str, str | None]:
+        """Return the device, area, floor and parent device parts of a proxy's ID.
+
+        The device is the proxy's virtual device; the area is that device's
+        (or the entity's own, without a device); the parent device is the
+        parent of the source entity's device, e.g. a socket's power strip.
+        """
+        dev_reg = dr.async_get(self.hass)
+        area_reg = ar.async_get(self.hass)
         device = (
-            dr.async_get(self.hass).async_get(reg_entry.device_id)
-            if reg_entry.device_id
+            dev_reg.async_get(reg_entry.device_id)
+            if reg_entry is not None and reg_entry.device_id
             else None
         )
-        device_name = (device.name_by_user or device.name) if device else None
-        generate = (
-            getattr(ent_reg, "async_get_available_entity_id", None)
-            or ent_reg.async_generate_entity_id
+        record = self.get_device(proxy.get("virtual_device_id"))
+        if device is None and record is not None:
+            device = device_by_identifier(dev_reg, (DOMAIN, record["id"]))
+        device_name = (
+            device_display_name(device) if device is not None
+            else record["name"] if record is not None else None
         )
-        return generate(
-            proxy["domain"],
-            f"{device_name} {base_name}" if device_name else base_name,
-            current_entity_id=reg_entry.entity_id,
-            reserved_entity_ids=reserved,
+        area_id = (
+            (reg_entry.area_id if reg_entry is not None else None)
+            or (record.get("pending_area_id") if record is not None else None)
+            or (device.area_id if device is not None else None)
         )
+        area = area_reg.async_get_area(area_id) if area_id else None
+        floor_name = None
+        if area is not None and getattr(area, "floor_id", None):
+            floor = fr.async_get(self.hass).async_get_floor(area.floor_id)
+            floor_name = floor.name if floor is not None else None
+        parent_name = None
+        source = er.async_get(self.hass).async_get(proxy["source_entity"])
+        if source is not None and source.device_id:
+            source_device = dev_reg.async_get(source.device_id)
+            if source_device is not None:
+                parent_name = parent_device_name(dev_reg, source_device)
+        return {
+            "device": device_name,
+            "area": area.name if area is not None else None,
+            "floor": floor_name,
+            "parent_device": parent_name,
+        }
 
     async def async_move_proxy(
         self, proxy_id: str, virtual_device_id: str | None

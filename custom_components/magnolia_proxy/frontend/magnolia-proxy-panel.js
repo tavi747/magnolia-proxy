@@ -310,6 +310,29 @@ button.chip{border:0;min-height:36px}
 .rp>li:first-child{border-top:0;padding-top:0}
 .rp .top{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:2px}
 .rp .top strong{font-size:16px}
+.chips{display:flex;flex-wrap:wrap;gap:8px;padding:10px;border-radius:14px;background:var(--mp-soft);min-height:60px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:40px;padding:0 6px 0 10px;border-radius:99px;background:var(--surface);border:1px solid var(--line);font-weight:600;font-size:14.5px;cursor:grab;user-select:none}
+.chip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.chip .grip{color:var(--text2);display:inline-grid}
+.chip.fixed{padding-right:14px}
+.chip .x{display:inline-grid;place-items:center;width:28px;height:28px;border:0;border-radius:99px;background:transparent;color:var(--text2)}
+.chip .x:hover{background:var(--mp-soft2);color:var(--text)}
+.chip.dragging{opacity:.4}
+.chip.ins-l{box-shadow:-3px 0 0 var(--accent)} .chip.ins-r{box-shadow:3px 0 0 var(--accent)}
+.chip.add{cursor:pointer;background:transparent;border-style:dashed;color:var(--accent);padding:0 14px 0 10px;font:inherit;font-weight:600;font-size:14.5px}
+.fmtadd{margin-top:8px;border:1px solid var(--line);border-radius:14px;padding:10px;background:var(--surface)}
+.fmtadd ul{list-style:none;margin:8px 0 0;padding:0}
+.fmtadd li button{display:block;width:100%;text-align:left;min-height:44px;padding:0 12px;border:0;border-radius:10px;background:transparent;color:var(--text);font:inherit;font-size:15px}
+.fmtadd li button:hover,.fmtadd li button:focus-visible{background:var(--mp-soft2)}
+.rsbox{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.rsbox .btn{margin-top:10px}
+.rslist{list-style:none;margin:10px 0 0;padding:0;max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:12px}
+.rslist li{padding:8px 12px;border-top:1px solid var(--line);font-size:13.5px;overflow-wrap:anywhere}
+.rslist li:first-child{border-top:0}
+.rslist .mono{font-family:var(--mono)} .rslist .old{color:var(--text2);text-decoration:line-through}
+.rswarn{margin-top:10px;padding:10px 12px;border-radius:12px;border:1px solid color-mix(in srgb,var(--mp-warn) 55%,transparent);background:color-mix(in srgb,var(--mp-warn) 10%,transparent);font-size:14px}
+.fmtprev{margin-top:14px;padding:12px 14px;border-radius:12px;border:1px solid var(--line)}
+.fmtprev .pe{font-family:var(--mono);font-size:15px;overflow-wrap:anywhere;margin-top:4px}
 .tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--mp-soft2);color:var(--accent)}
 .tag.warn{background:rgba(201,138,11,.2);color:var(--mp-warn-text)}
 .tag.ok{background:rgba(46,139,87,.16);color:var(--mp-ok-text)}
@@ -386,7 +409,8 @@ const PANEL_HTML = `
       <div class="rfoot"><button class="btn tonal" data-act="new-device">
         <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New device</button>
         <button class="iconbtn" id="hideAllBtn" data-act="hide-open" aria-label="Hide all source entities" title="Hide all source entities"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a13 13 0 0 1-2.6 3.4M6.6 7.6C4.5 9 3 11 2.5 12c1 2 4.5 6 9.5 6 1.6 0 3-.4 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
-        <button class="iconbtn" data-act="bk-open" aria-label="Backup and restore" title="Backup &amp; restore"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v4H4zM5 11v8h14v-8M10 15h4"/></svg></button></div>
+        <button class="iconbtn" data-act="bk-open" aria-label="Backup and restore" title="Backup &amp; restore"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v4H4zM5 11v8h14v-8M10 15h4"/></svg></button>
+        <button class="iconbtn" data-act="set-open" aria-label="Settings" title="Settings"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
     </section>
     <section class="screen" id="detailScreen" aria-label="Device detail">
       <header class="dhead" id="dhead"></header>
@@ -473,6 +497,29 @@ function group(){
 }
 // Source entity ID → the real (non-Magnolia) device it belongs to.
 function srcDevMap(){ const m = {}; (S.data?.real_devices||[]).forEach(r => (r.entities||[]).forEach(e => { m[e.entity_id] = r; })); return m; }
+
+/* ---------- entity ID format (Settings) ---------- */
+// The parts a new proxy's entity ID is built from, like Home Assistant's own
+// "Entity ID format for new entities". naming.py builds the same IDs: keep in step.
+const ID_PARTS = [["entity","Entity"],["area","Area"],["device","Device"],["floor","Floor"],["parent_device","Parent device"]];
+const DEFAULT_ID_FORMAT = ["entity","device"];
+const partLabel = k => (ID_PARTS.find(p => p[0] === k) || [k, k])[1];
+const idFormat = () => S.data?.settings?.entity_id_format || DEFAULT_ID_FORMAT;
+// An area's name and its floor's name ("" when none).
+function areaParts(areaId){
+  const a = (S.data?.areas || []).find(x => x.id === areaId);
+  const f = a && a.floor_id ? (S.data.floors || []).find(x => x.id === a.floor_id) : null;
+  return { area:a ? a.name : "", floor:f ? f.name : "" };
+}
+// The object ID (after the dot): the format's parts that have a value, joined.
+// A first token equal to the domain is dropped: switch.switch_desk -> switch.desk.
+function fmtObjId(domain, vals, fmt = idFormat()){
+  let o = fmt.map(k => slug(vals[k] || "")).filter(Boolean).join("_");
+  if (o.startsWith(domain + "_")) o = o.slice(domain.length + 1);
+  return o || domain;
+}
+// domain.obj, or with _2, _3, ... added while taken.
+function freeId(domain, obj, taken){ let id = `${domain}.${obj}`; for (let n = 2; taken.has(id); n++) id = `${domain}.${obj}_${n}`; return id; }
 // Group proxies by their source entity's device, sorted by name; sources on no
 // device (or missing) come last. Returns [{ id, dev, proxies }]; id is "" for none.
 function bySrcDevice(proxies){
@@ -842,7 +889,7 @@ function pidCheck(src){
   if (usedIds().has(pid)) return "Already in use.";
   return "";
 }
-const pidHint = src => { const k = pidCheck(src); return k ? `<span class="bad">${esc(k)}</span>` : S.comp.pidTouched ? "The proxy gets this entity ID. Clear it to use the suggestion." : "Suggested from the name and device. Edit it to choose your own."; };
+const pidHint = src => { const k = pidCheck(src); return k ? `<span class="bad">${esc(k)}</span>` : S.comp.pidTouched ? "The proxy gets this entity ID. Clear it to use the suggestion." : `Suggested from the entity ID format (${esc(idFormat().map(partLabel).join(", "))}). Edit it to choose your own.`; };
 function idHints(src){
   const k = idChecks(src), bad = t => `<span class="bad">${esc(t)}</span>`;
   return {
@@ -860,7 +907,8 @@ function compInfo(g){
   if (src.is_energy && c.mode === "history") hist = (c.histItems||[]).find(h => h.entity_id === c.hist) || null;
   info.hist = hist;
   info.takeover = takeoverOn();
-  info.defEid = `${src.domain}.${slug(c.name) || "name"}${devName ? "_" + slug(devName) : ""}`;
+  const ap = g.un ? {} : areaParts(g.area_id);
+  info.defEid = freeId(src.domain, fmtObjId(src.domain, { entity:c.name.trim() || "name", device:devName, area:ap.area, floor:ap.floor, parent_device:srcDevMap()[src.entity_id]?.parent_device }), usedIds());
   info.ownId = !(hist && hist.seamless) && !info.takeover;
   info.eid = (hist && hist.seamless) ? hist.entity_id : info.takeover ? (c.eid.trim().toLowerCase() || `${src.domain}.…`) : c.pidTouched ? c.pid.trim().toLowerCase() : info.defEid;
   const name = !!c.name.trim();
@@ -987,13 +1035,12 @@ function ndEntities(real){
 // Returns { source ID: { id, sug, err } } for the ticked entities.
 function ndIds(s, real){
   const picked = ndEntities(real).filter(e => s.ents.includes(e.entity_id)), used = usedIds(), out = {}, count = {};
-  const dev = slug(s.takeName ? real.name : s.vname);
+  const vals = { device:s.takeName ? real.name : s.vname, ...areaParts(s.area), parent_device:real.parent_device };
   const typed = e => (s.ids[e.entity_id] || "").trim().toLowerCase();
   picked.forEach(e => { if (typed(e)) { const id = `${e.domain}.${typed(e)}`; count[id] = (count[id] || 0) + 1; } });
   const taken = new Set([...used, ...Object.keys(count)]);
   for (const e of picked) {
-    const base = `${e.domain}.${[slug(e.label) || e.domain, dev].filter(Boolean).join("_")}`;
-    let sug = base; for (let n = 2; taken.has(sug); n++) sug = `${base}_${n}`;
+    const sug = freeId(e.domain, fmtObjId(e.domain, { ...vals, entity:e.label }), taken);
     const t = typed(e), id = t ? `${e.domain}.${t}` : sug;
     if (!t) taken.add(sug);
     out[e.entity_id] = { id, sug:sug.slice(e.domain.length + 1), err: !t ? "" : !VALID_EID.test(id) ? "Use only a-z, 0-9 and single underscores between them." : used.has(id) ? "Already in use." : count[id] > 1 ? "Used for two proxies." : "" };
@@ -1240,6 +1287,90 @@ async function bkPreview(){
   }
   s.loading = false; render();
 }
+/* ---------- settings sheet ---------- */
+// Example values for the format preview.
+const FMT_SAMPLE = { entity:"Light", area:"Living room", device:"Floor lamp", floor:"Ground floor", parent_device:"Power strip" };
+const GRIP = '<path d="M5 9h14M5 15h14"/>';
+function fmtChipsHtml(s){
+  const left = ID_PARTS.filter(([k]) => !s.fmt.includes(k));
+  const chips = s.fmt.map((k, i) => `<span class="chip${k === "entity" ? " fixed" : ""}" role="listitem" tabindex="0" draggable="true" data-chip="${k}" aria-label="${esc(partLabel(k))}, part ${i + 1} of ${s.fmt.length}" title="Drag, or press &larr; &rarr; to move${k === "entity" ? "" : ", Delete to remove"}">
+      <span class="grip">${svg(GRIP)}</span>${esc(partLabel(k))}${k === "entity" ? "" : `<button class="x" data-act="fmt-rm" data-part="${k}" tabindex="-1" aria-label="Remove ${esc(partLabel(k))}" title="Remove">${svg(P.x)}</button>`}</span>`).join("");
+  const add = left.length ? `<button class="chip add" data-act="fmt-add-open" aria-expanded="${!!s.adding}" aria-controls="fmt-add">${svg(P.plus)}Add</button>` : "";
+  const q = (s.q || "").trim().toLowerCase(), opts = left.filter(([, l]) => l.toLowerCase().includes(q));
+  const menu = s.adding && left.length ? `<div class="fmtadd" id="fmt-add"><div class="search"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input class="in" type="search" id="fmt-q" data-bind="fmt.q" value="${esc(s.q || "")}" placeholder="Search part" aria-label="Search part" autocomplete="off"></div>
+      <ul id="fmt-opts">${opts.length ? opts.map(([k, l]) => `<li><button data-act="fmt-add" data-part="${k}">${esc(l)}</button></li>`).join("") : `<li class="hint" style="padding:8px 12px">No part matches.</li>`}</ul></div>` : "";
+  return `<div class="chips" role="list" aria-label="Entity ID format">${chips}${add}</div>${menu}`;
+}
+function fmtPrevHtml(s){
+  const ex = freeId("light", fmtObjId("light", FMT_SAMPLE, s.fmt), new Set());
+  return `<div class="fl">Example</div><div class="pe">${esc(ex)}</div>
+    <p class="hint">A proxy named <b>${esc(FMT_SAMPLE.entity)}</b> of the device <b>${esc(FMT_SAMPLE.device)}</b> in <b>${esc(FMT_SAMPLE.area)}</b> (${esc(FMT_SAMPLE.floor)}), mirroring a socket of a <b>${esc(FMT_SAMPLE.parent_device)}</b>.</p>`;
+}
+const fmtChanged = s => s.fmt.join() !== idFormat().join();
+// Rename every proxy to the saved format: the renames are listed and confirmed first.
+function resetIdsHtml(s){
+  const r = s.reset, unsaved = fmtChanged(s);
+  const intro = `<div class="fl">Rename all proxies</div><p class="hint" style="margin:4px 0 0">Gives every existing proxy the entity ID the saved format gives it. You see the renames before anything changes.</p>`;
+  const btn = `<button class="btn" data-act="rs-ask" ${unsaved || S.busy || r?.busy ? "disabled" : ""}>${svg(P.revert)}Rename all proxies&hellip;</button>${unsaved ? `<p class="hint">Save the format first.</p>` : ""}`;
+  if (!r) return intro + btn;
+  if (r.busy) return intro + `<p class="hint" aria-live="polite">${r.apply ? "Renaming&hellip;" : "Checking the proxies&hellip;"}</p>`;
+  if (r.done !== undefined) return intro + `<p class="hint" role="status">${r.done ? `Renamed ${plural(r.done, "proxy").replace("proxys","proxies")}.` : "Nothing was renamed."}</p>` + btn;
+  if (!r.changes.length) return intro + `<p class="hint" role="status">Every proxy already has the entity ID the format gives it.</p>` + btn;
+  const rows = r.changes.map(c => `<li>${esc(c.name)}<br><span class="mono old">${esc(c.old)}</span> <span class="mono">&rarr; ${esc(c.new)}</span></li>`).join("");
+  return intro + `<div class="rswarn" role="alert">Rename ${plural(r.changes.length, "proxy").replace("proxys","proxies")}? Home Assistant moves their history to the new IDs. Dashboards, automations and scripts that use the old IDs need updating.</div>
+    <ul class="rslist">${rows}</ul>
+    <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px"><button class="btn" data-act="rs-cancel">Cancel</button><button class="btn danger solid" data-act="rs-apply">Rename ${plural(r.changes.length, "proxy").replace("proxys","proxies")}</button></div>`;
+}
+function updateResetIds(focusSel){
+  const b = $("#rs-box"); if (!b || !S.sheet) return; b.innerHTML = resetIdsHtml(S.sheet);
+  if (focusSel) { const el = root.querySelector(focusSel); if (el) el.focus(); }
+}
+async function resetIds(apply){
+  const s = S.sheet; s.reset = { busy:true, apply }; updateResetIds();
+  let res = null;
+  try { res = await api(apply ? "POST" : "GET", "magnolia_proxy/reset_entity_ids"); }
+  catch (e) { if (S.sheet === s) { s.reset = null; s.error = errMsg(e); render(); } return; }
+  if (S.sheet !== s) return;
+  if (apply) {
+    s.reset = { done:res.changes.length };
+    try { await load(); } catch (_) { /* refreshed on the next poll */ }
+    render(); if (res.changes.length) toast(`Renamed ${plural(res.changes.length, "proxy").replace("proxys","proxies")}`);
+  } else { s.reset = { changes:res.changes }; updateResetIds(res.changes.length ? '[data-act="rs-cancel"]' : '[data-act="rs-ask"]'); }
+}
+function settingsSheet(s, busy){
+  const title = "Settings";
+  const body = `<div class="fl">Entity ID format for new proxies</div>
+    <p class="hint" style="margin:4px 0 12px">New proxies get an entity ID built from these parts, in this order. Parts without a value are left out, and a first part that just repeats the entity type is dropped (<span class="mono">switch.switch_desk</span> becomes <span class="mono">switch.desk</span>). If the ID is taken, <span class="mono">_2</span>, <span class="mono">_3</span>&hellip; is added. It only applies when a proxy is created or its ID is reset to the default; you can still edit each ID.</p>
+    <div id="fmt-box">${fmtChipsHtml(s)}</div>
+    <div class="fmtprev" id="fmt-prev" aria-live="polite">${fmtPrevHtml(s)}</div>
+    <div class="rsbox" id="rs-box">${resetIdsHtml(s)}</div>`;
+  const isDefault = s.fmt.join() === DEFAULT_ID_FORMAT.join();
+  const foot = `<button class="btn ghost" data-act="fmt-reset" ${isDefault || busy ? "disabled" : ""}>Reset</button><span style="flex:1"></span><button class="btn" data-act="sheet-close">${fmtChanged(s) ? "Cancel" : "Close"}</button><button class="btn primary" data-act="do-settings" ${busy || !fmtChanged(s) ? "disabled" : ""}>${busy ? "Saving…" : "Save"}</button>`;
+  return { title, body, foot };
+}
+// Redraw the chips, the example and the buttons in place, keeping focus.
+function updateFmt(focusSel){
+  const s = S.sheet; if (!s || s.type !== "settings") return;
+  const fid = focusSel || fidOf(root.activeElement);
+  const box = $("#fmt-box"); if (box) box.innerHTML = fmtChipsHtml(s);
+  const pv = $("#fmt-prev"); if (pv) pv.innerHTML = fmtPrevHtml(s);
+  const f = $(".sfoot"); if (f) f.innerHTML = settingsSheet(s, S.busy).foot;
+  if (s.reset && !s.reset.busy) s.reset = null; // the format changed: plan again
+  const rb = $("#rs-box"); if (rb) rb.innerHTML = resetIdsHtml(s);
+  if (focusSel) { const el = root.querySelector(focusSel); if (el) el.focus(); } else if (fid) focusByFid(fid);
+}
+function fmtMove(k, delta){
+  const s = S.sheet, i = s.fmt.indexOf(k), j = i + delta;
+  if (i < 0 || j < 0 || j >= s.fmt.length) return;
+  s.fmt.splice(i, 1); s.fmt.splice(j, 0, k); updateFmt(`[data-chip="${k}"]`);
+}
+function fmtRemove(k){
+  const s = S.sheet; if (k === "entity") return;
+  const i = s.fmt.indexOf(k); s.fmt = s.fmt.filter(x => x !== k);
+  const next = s.fmt[Math.min(i, s.fmt.length - 1)];
+  updateFmt(next ? `[data-chip="${next}"]` : '[data-act="fmt-add-open"]');
+}
+
 function bkDownload(name, text){
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type:"application/json" }));
@@ -1402,6 +1533,8 @@ function renderSheet(){
     }
   } else if (s.type === "backup") {
     ({ title, body, foot } = backupSheet(s, busy));
+  } else if (s.type === "settings") {
+    ({ title, body, foot } = settingsSheet(s, busy));
   } else if (s.type === "hide-all") {
     const list = unhiddenSources(), n = list.length;
     title = "Hide all source entities";
@@ -1601,6 +1734,22 @@ const ACT = {
     if (ok) { S.sheet = null; S.expanded = null; if (keep) S.sel = "unassigned"; else S.screen = "list"; render(); }
   },
   "hide-open": () => openSheet({ type:"hide-all" }),
+  "set-open": () => openSheet({ type:"settings", fmt:[...idFormat()], adding:false, q:"" }),
+  "fmt-rm": el => fmtRemove(el.dataset.part),
+  "rs-ask": () => resetIds(false),
+  "rs-apply": () => resetIds(true),
+  "rs-cancel": () => { S.sheet.reset = null; updateResetIds('[data-act="rs-ask"]'); },
+  "fmt-add-open": () => { const s = S.sheet; s.adding = !s.adding; s.q = ""; updateFmt(s.adding ? "#fmt-q" : '[data-act="fmt-add-open"]'); },
+  "fmt-add": el => {
+    const s = S.sheet, k = el.dataset.part; if (!ID_PARTS.some(([p]) => p === k) || s.fmt.includes(k)) return;
+    s.fmt.push(k); s.q = ""; s.adding = false; updateFmt(`[data-chip="${k}"]`);
+  },
+  "fmt-reset": () => { const s = S.sheet; s.fmt = [...DEFAULT_ID_FORMAT]; s.adding = false; updateFmt('[data-act="sheet-close"]'); },
+  "do-settings": async () => {
+    const s = S.sheet;
+    const ok = await act(() => api("PATCH", "magnolia_proxy/settings", { entity_id_format:s.fmt }), null, true);
+    if (ok && S.sheet === s) { s.reset = null; render(); toast("Settings saved"); }
+  },
   "do-hide-all": async () => {
     let res = null;
     const ok = await act(async () => { res = await api("POST", "magnolia_proxy/hide_sources", {}); }, null, true);
@@ -1679,7 +1828,7 @@ const ACT = {
     const body = { name:c.name.trim(), source_entity:c.source, virtual_device_id: g.un ? null : g.id };
     if (src.is_energy) body.energy_start = c.mode === "history" ? { mode:"history", entity_id:c.hist } : { mode:c.mode };
     if (info.takeover) { body.entity_id = c.eid.trim().toLowerCase(); if (c.ren.trim()) body.rename_source = c.ren.trim().toLowerCase(); }
-    else if (info.ownId && c.pidTouched) body.entity_id = c.pid.trim().toLowerCase();
+    else if (info.ownId) body.entity_id = c.pidTouched ? c.pid.trim().toLowerCase() : info.defEid;
     if (c.hide && src.renamable && !src.hidden) body.hide_source = true;
     const ok = await act(() => api("POST", "magnolia_proxy/proxies", body), "Proxy created");
     if (ok) { S.comp.open = false; render(); }
@@ -1796,7 +1945,7 @@ function bind(path, el, type){
       const s = S.sheet; s.ents = el.checked ? [...new Set([...s.ents, v])] : s.ents.filter(x => x !== v);
       s.scrollKeep = $(".sbody")?.scrollTop ?? null; render(); break;
     }
-    case "nd.area": S.sheet.area = v; S.sheet.areaTouched = true; break;
+    case "nd.area": S.sheet.area = v; S.sheet.areaTouched = true; if (S.sheet.step === 2) updateNdIds(); break;
     case "nd.name": { S.sheet.name = v; const b = $('[data-act="do-new-device"]'); if (b) b.disabled = !v.trim() || S.busy; break; }
     case "dp.rename": S.sheet.rename = el.checked; render(); break;
     case "rp.target": S.sheet.target = v; render(); break;
@@ -1842,10 +1991,16 @@ function bind(path, el, type){
       else { const h = root.getElementById("rprh-" + id); if (h) h.innerHTML = retireHint(it, v); }
       break;
     }
+    case "fmt.q": {
+      const s = S.sheet; s.q = v;
+      const left = ID_PARTS.filter(([k]) => !s.fmt.includes(k)), q = v.trim().toLowerCase(), opts = left.filter(([, l]) => l.toLowerCase().includes(q));
+      const ul = $("#fmt-opts"); if (ul) ul.innerHTML = opts.length ? opts.map(([k, l]) => `<li><button data-act="fmt-add" data-part="${k}">${esc(l)}</button></li>`).join("") : `<li class="hint" style="padding:8px 12px">No part matches.</li>`;
+      break;
+    }
     case "rn.name": { S.sheet.name = v; const b = $('[data-act="do-rename-device"]'); if (b) b.disabled = !v.trim() || v.trim() === S.sheet.orig || S.busy; break; }
   }
 }
-const TEXTUAL = new Set(["q","rp.q","at.q","nd.q","nd.vname","nd.id","edit.name","edit.eid","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","rp.retireId","nd.name","rn.name"]);
+const TEXTUAL = new Set(["fmt.q","q","rp.q","at.q","nd.q","nd.vname","nd.id","edit.name","edit.eid","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","rp.retireId","nd.name","rn.name"]);
 root.addEventListener("input", e => {
   const b = e.target.dataset && e.target.dataset.bind; if (b && TEXTUAL.has(b)) bind(b, e.target, "input");
   const sid = e.target.dataset && e.target.dataset.sug;
@@ -1865,7 +2020,16 @@ root.addEventListener("submit", e => e.preventDefault());
 /* ---------- drag a proxy onto a device in the sidebar ---------- */
 let dragId = null;
 const dropOk = el => { const p = dragId && findProxy(dragId); return !!(p && el && el.dataset.drop !== proxyGroupId(p)); };
+// Reordering the entity ID format's parts in Settings.
+let chipDrag = null;
+function chipTarget(e){
+  const c = e.target.closest && e.target.closest("[data-chip]"); if (!c || !chipDrag) return null;
+  const r = c.getBoundingClientRect(); return { c, after: e.clientX > r.left + r.width / 2 };
+}
+function clearChipIns(){ root.querySelectorAll(".ins-l,.ins-r").forEach(x => x.classList.remove("ins-l","ins-r")); }
 root.addEventListener("dragstart", e => {
+  const chip = e.target.closest && e.target.closest("[data-chip]");
+  if (chip) { chipDrag = chip.dataset.chip; e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", chipDrag); chip.classList.add("dragging"); return; }
   const row = e.target.closest && e.target.closest("[data-drag]"); if (!row || S.busy) return;
   dragId = row.dataset.drag;
   e.dataTransfer.effectAllowed = "move";
@@ -1882,6 +2046,12 @@ function ordTarget(e){
 }
 function clearIns(){ root.querySelectorAll(".ins-before,.ins-after").forEach(x => x.classList.remove("ins-before","ins-after")); }
 root.addEventListener("dragover", e => {
+  if (chipDrag) {
+    const t = chipTarget(e); clearChipIns(); if (!t) return;
+    e.preventDefault(); e.dataTransfer.dropEffect = "move";
+    if (t.c.dataset.chip !== chipDrag) t.c.classList.add(t.after ? "ins-r" : "ins-l");
+    return;
+  }
   const o = ordTarget(e);
   if (o) {
     e.preventDefault(); e.dataTransfer.dropEffect = "move";
@@ -1898,6 +2068,15 @@ root.addEventListener("dragleave", e => {
   const t = e.target.closest && e.target.closest("[data-drop]"); if (t && !t.contains(e.relatedTarget)) t.classList.remove("drop");
 });
 root.addEventListener("drop", e => {
+  if (chipDrag) {
+    const t = chipTarget(e), k = chipDrag, s = S.sheet; chipDrag = null; clearChipIns();
+    if (!t || !s || s.type !== "settings") return;
+    e.preventDefault();
+    if (t.c.dataset.chip === k) { updateFmt(); return; }
+    const rest = s.fmt.filter(x => x !== k), at = rest.indexOf(t.c.dataset.chip) + (t.after ? 1 : 0);
+    rest.splice(at, 0, k); s.fmt = rest; updateFmt(`[data-chip="${k}"]`);
+    return;
+  }
   const o = ordTarget(e);
   if (o) {
     e.preventDefault();
@@ -1912,7 +2091,7 @@ root.addEventListener("drop", e => {
   e.preventDefault(); const id = dragId, dest = t.dataset.drop; dragEnd(); moveProxies([id], dest);
 });
 function dragEnd(){ dragId = null; wrap.classList.remove("dnd"); root.querySelectorAll(".drop,.dragging").forEach(x => x.classList.remove("drop","dragging")); clearIns(); }
-root.addEventListener("dragend", dragEnd);
+root.addEventListener("dragend", () => { if (chipDrag) { chipDrag = null; clearChipIns(); root.querySelectorAll(".chip.dragging").forEach(x => x.classList.remove("dragging")); } dragEnd(); });
 
 /* ---------- keyboard ---------- */
 root.addEventListener("keydown", e => {
@@ -1929,6 +2108,13 @@ root.addEventListener("keydown", e => {
     if (e.key === "Escape" && open) { e.preventDefault(); e.stopPropagation(); sugClose(t); return; }
     if (e.key === "Tab" && open) sugClose(t);
   }
+  if (t.dataset && t.dataset.chip && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); fmtMove(t.dataset.chip, e.key === "ArrowLeft" ? -1 : 1); return; }
+    if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); fmtRemove(t.dataset.chip); return; }
+  }
+  if (e.key === "Escape" && S.sheet && S.sheet.type === "settings" && S.sheet.adding) {
+    e.preventDefault(); S.sheet.adding = false; updateFmt('[data-act="fmt-add-open"]'); return;
+  }
   if (e.key === "Escape") {
     if (S.sheet) { closeSheet(); e.preventDefault(); }
     else if (t.id === "q" && S.q) { S.q = ""; t.value = ""; render(); }
@@ -1940,7 +2126,7 @@ root.addEventListener("keydown", e => {
   if (e.key === "Enter" && t.dataset && t.dataset.bind === "nd.name" && (S.sheet && (S.sheet.name || "").trim())) { e.preventDefault(); ACT["do-new-device"](); return; }
   if (S.sheet) { // focus trap
     if (e.key === "Tab") {
-      const f = [...root.querySelectorAll(".sheet button:not([disabled]),.sheet input:not([disabled]),.sheet select:not([disabled])")].filter(x => x.offsetParent !== null || x.type === "radio");
+      const f = [...root.querySelectorAll(".sheet button:not([disabled]):not([tabindex='-1']),.sheet input:not([disabled]),.sheet select:not([disabled]),.sheet [data-chip]")].filter(x => x.offsetParent !== null || x.type === "radio");
       if (!f.length) return; const first = f[0], last = f[f.length-1];
       if (e.shiftKey && (root.activeElement === first || root.activeElement.classList.contains("sheet"))) { last.focus(); e.preventDefault(); }
       else if (!e.shiftKey && root.activeElement === last) { first.focus(); e.preventDefault(); }

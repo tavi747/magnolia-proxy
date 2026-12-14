@@ -1,9 +1,10 @@
 """Tests for changing a proxy's entity ID and finding its default one."""
 
 import pytest
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import area_registry as ar
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.magnolia_proxy.naming import format_object_id
 from custom_components.magnolia_proxy.const import (
     CONF_ENTRY_TYPE,
     DOMAIN,
@@ -91,22 +92,75 @@ async def test_default_ignores_custom_id_and_counts_up(hass):
     assert store.default_proxy_entity_id(p["id"]) == "switch.desk_3"
 
 
-async def test_default_uses_home_assistants_generator(hass, monkeypatch):
-    """Newer Home Assistant generates the ID, given the name to use."""
+async def test_default_follows_the_format_setting(hass, hass_client):
+    """The default ID follows the chosen parts and their order."""
     store = await _setup(hass)
-    p = await store.async_create_proxy("Desk", "switch.plug", None)
+    office = ar.async_get(hass).async_create("Office")
+    dev = await store.async_create_device("Work Desk", area_id=office.id)
+    p = await store.async_create_proxy("Lamp", "switch.plug", dev["id"])
     await hass.async_block_till_done()
-    calls = []
+    # The default format: entity, then device.
+    assert store.proxy_entity_id(p) == "switch.lamp_work_desk"
 
-    def regenerate(entry, *, name=None, reserved_entity_ids=None):
-        calls.append((entry.entity_id, name))
-        return "switch.generated"
-
-    monkeypatch.setattr(
-        er.async_get(hass), "async_regenerate_entity_id", regenerate, raising=False
+    client = await hass_client()
+    resp = await client.patch(
+        "/api/magnolia_proxy/settings",
+        json={"entity_id_format": ["area", "entity"]},
     )
-    assert store.default_proxy_entity_id(p["id"]) == "switch.generated"
-    assert calls == [(store.proxy_entity_id(p), "Desk")]
+    assert resp.status == 200
+    assert (await resp.json())["settings"]["entity_id_format"] == ["area", "entity"]
+    assert store.default_proxy_entity_id(p["id"]) == "switch.office_lamp"
+
+    resp = await client.get("/api/magnolia_proxy/state")
+    assert (await resp.json())["settings"]["entity_id_format"] == ["area", "entity"]
+
+    # New proxies follow it too.
+    p2 = await store.async_create_proxy("Kettle", "switch.kettle", dev["id"])
+    await hass.async_block_till_done()
+    assert store.proxy_entity_id(p2) == "switch.office_kettle"
+
+
+@pytest.mark.parametrize(
+    "bad", [["device"], ["entity", "entity"], ["entity", "nope"], "entity", [1]]
+)
+async def test_format_setting_rejects_bad_values(hass, hass_client, bad):
+    """The format needs the entity part, each part once, and known parts."""
+    store = await _setup(hass)
+    client = await hass_client()
+    resp = await client.patch(
+        "/api/magnolia_proxy/settings", json={"entity_id_format": bad}
+    )
+    assert resp.status == 400
+    assert store.settings["entity_id_format"] == ["entity", "device"]
+
+
+async def test_new_id_drops_a_leading_domain_and_counts_up(hass):
+    """switch.switch_living_room becomes switch.living_room, then _2."""
+    store = await _setup(hass)
+    hass.states.async_set("switch.other", "on")
+    dev = await store.async_create_device("Living Room Brad 1")
+    p = await store.async_create_proxy("Switch", "switch.plug", dev["id"])
+    await hass.async_block_till_done()
+    assert store.proxy_entity_id(p) == "switch.living_room_brad_1"
+
+    p2 = await store.async_create_proxy("Switch", "switch.kettle", dev["id"])
+    await hass.async_block_till_done()
+    assert store.proxy_entity_id(p2) == "switch.living_room_brad_1_2"
+    # Reverting keeps its own ID rather than counting past it.
+    assert store.default_proxy_entity_id(p2["id"]) == "switch.living_room_brad_1_2"
+
+
+def test_format_object_id():
+    """Parts without a value are left out; only a whole leading token is dropped."""
+    fmt = ["entity", "area", "device", "floor", "parent_device"]
+    vals = {"entity": "Light", "area": "Living room", "device": "Floor Lamp"}
+    assert format_object_id("light", vals, fmt) == "living_room_floor_lamp"
+    assert format_object_id("light", {"entity": "Lights"}, fmt) == "lights"
+    assert format_object_id("switch", {"entity": "Switch"}, fmt) == "switch"
+    assert (
+        format_object_id("switch", {"entity": "Switch", "parent_device": "Strip"}, fmt)
+        == "strip"
+    )
 
 
 async def test_notify_action_moves(hass):
@@ -150,3 +204,36 @@ async def test_api(hass, hass_client):
     assert resp.status == 400
     resp = await client.get("/api/magnolia_proxy/proxies/nope/default_entity_id")
     assert resp.status == 400
+
+
+async def test_reset_all_entity_ids(hass, hass_client):
+    """Every proxy is renamed to the format's ID; a preview changes nothing."""
+    store = await _setup(hass)
+    dev = await store.async_create_device("Office")
+    a = await store.async_create_proxy(
+        "Switch", "switch.plug", dev["id"], entity_id="switch.custom_a"
+    )
+    b = await store.async_create_proxy(
+        "Switch", "switch.kettle", dev["id"], entity_id="switch.custom_b"
+    )
+    c = await store.async_create_proxy("Lamp", "switch.plug", None)
+    await hass.async_block_till_done()
+    assert store.proxy_entity_id(c) == "switch.lamp"
+
+    client = await hass_client()
+    resp = await client.get("/api/magnolia_proxy/reset_entity_ids")
+    changes = (await resp.json())["changes"]
+    assert sorted((x["old"], x["new"]) for x in changes) == [
+        ("switch.custom_a", "switch.office"),
+        ("switch.custom_b", "switch.office_2"),
+    ]
+    assert store.proxy_entity_id(a) == "switch.custom_a"
+
+    resp = await client.post("/api/magnolia_proxy/reset_entity_ids")
+    assert len((await resp.json())["changes"]) == 2
+    await hass.async_block_till_done()
+    assert {store.proxy_entity_id(a), store.proxy_entity_id(b)} == {
+        "switch.office",
+        "switch.office_2",
+    }
+    assert store.plan_entity_id_reset() == []

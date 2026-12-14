@@ -23,6 +23,7 @@ from .registry_devices import (
     device_hardware,
     effective_area_id,
     parent_device,
+    parent_device_name,
 )
 from .storage import (
     MagnoliaProxyStore,
@@ -417,6 +418,8 @@ def list_real_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
                 "model": hardware.model or "",
                 # A child device ("Part of ..."), e.g. one socket of a power strip.
                 "parent": device_display_name(parent) if parent is not None else None,
+                # Its parent or the device it connects through, for entity IDs.
+                "parent_device": parent_device_name(dev_reg, dev),
                 "area": area_name,
                 "area_id": effective_area_id(dev_reg, dev) if area_name else None,
                 "entities": dev_entities,

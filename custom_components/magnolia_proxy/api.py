@@ -12,6 +12,7 @@ from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import floor_registry as fr
 
 from .const import DOMAIN, SUPPORTED_DOMAINS
 from .device_mapping import (
@@ -42,6 +43,8 @@ def async_register_api(hass: HomeAssistant, store: MagnoliaProxyStore) -> None:
     hass.http.register_view(MagnoliaExportView(hass, store))
     hass.http.register_view(MagnoliaImportView(hass, store))
     hass.http.register_view(MagnoliaHideSourcesView(hass, store))
+    hass.http.register_view(MagnoliaSettingsView(hass, store))
+    hass.http.register_view(MagnoliaResetEntityIdsView(hass, store))
 
 
 class _BadRequest(Exception):
@@ -220,11 +223,19 @@ class MagnoliaStateView(_MagnoliaView):
                 "unassigned_proxies": unassigned,
                 "real_devices": list_real_devices(self.hass),
                 "areas": sorted(
-                    ({"id": a.id, "name": a.name} for a in area_reg.async_list_areas()),
+                    (
+                        {"id": a.id, "name": a.name, "floor_id": a.floor_id}
+                        for a in area_reg.async_list_areas()
+                    ),
                     key=lambda a: a["name"].lower(),
                 ),
+                "floors": [
+                    {"id": f.floor_id, "name": f.name}
+                    for f in fr.async_get(self.hass).async_list_floors()
+                ],
                 "source_entities": source_entities,
                 "taken_entity_ids": taken_entity_ids,
+                "settings": self.store.settings,
             }
         )
 
@@ -632,3 +643,46 @@ class MagnoliaHideSourcesView(_MagnoliaView):
         if (err := self._admin_error(request)) is not None:
             return err
         return self.json({"hidden": self.store.hide_sources()})
+
+
+class MagnoliaSettingsView(_MagnoliaView):
+    """The panel's settings: the entity ID format of new proxies."""
+
+    url = "/api/magnolia_proxy/settings"
+    name = "api:magnolia_proxy:settings"
+
+    async def get(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        return self.json({"settings": self.store.settings})
+
+    async def patch(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        try:
+            body = await self._read_body(request)
+            settings = await self.store.async_update_settings(body)
+        except (_BadRequest, ValueError) as err:
+            return self.json_message(str(err), HTTPStatus.BAD_REQUEST)
+        return self.json({"settings": settings})
+
+
+class MagnoliaResetEntityIdsView(_MagnoliaView):
+    """Every proxy's entity ID back to its default, from the format in Settings.
+
+    GET lists the renames it would make; POST makes them and lists them.
+    Proxies already on their default are left out.
+    """
+
+    url = "/api/magnolia_proxy/reset_entity_ids"
+    name = "api:magnolia_proxy:reset_entity_ids"
+
+    async def get(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        return self.json({"changes": self.store.plan_entity_id_reset()})
+
+    async def post(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        return self.json({"changes": await self.store.async_reset_entity_ids()})
