@@ -13,9 +13,13 @@ const MagnoliaMock = (window.MagnoliaMock = {});
 const SUPPORTED = ["switch", "light", "fan", "sensor", "binary_sensor", "cover", "lock", "siren", "valve"];
 // Home Assistant areas (area registry).
 const AREAS = [
-  { id: "garage", name: "Garage" }, { id: "kitchen", name: "Kitchen" },
-  { id: "living_room", name: "Living Room" }, { id: "office", name: "Office" },
+  { id: "garage", name: "Garage", floor_id: "ground" }, { id: "kitchen", name: "Kitchen", floor_id: "ground" },
+  { id: "living_room", name: "Living Room", floor_id: "ground" }, { id: "office", name: "Office", floor_id: "first" },
 ];
+// Home Assistant floors (floor registry).
+const FLOORS = [{ id: "ground", name: "Ground Floor" }, { id: "first", name: "First Floor" }];
+// The panel's settings (storage.settings).
+let SETTINGS = { entity_id_format: ["entity", "device"] };
 const areaName = (id) => AREAS.find((a) => a.id === id)?.name || "";
 const areaId = (name) => AREAS.find((a) => a.name === name)?.id || null;
 // Proxy types a switch can be shown as (switch_as_x).
@@ -192,6 +196,8 @@ function stateResponse() {
         main_proxy_id: proxies[0]?.id || null, proxies };
     }),
     areas: AREAS,
+    floors: FLOORS,
+    settings: SETTINGS,
     real_devices: REAL_DEVICES.map(({ prefix, ...d }) => ({ ...d, area_id: areaId(d.area), name: (db.realNames || {})[d.id] || d.name, entities: deviceSources({ prefix }) })),
     source_entities: db.sources,
   };
@@ -203,6 +209,14 @@ async function callApi(method, path, body) {
   if (failNext && method !== "GET") { failNext = false; MagnoliaMock.onFailChange && MagnoliaMock.onFailChange(false); throw err(500, "Simulated server error"); }
   let m;
   if (method === "GET" && path === "magnolia_proxy/state") return stateResponse();
+  if (method === "PATCH" && path === "magnolia_proxy/settings") {
+    // Mirrors naming.clean_settings.
+    const f = body.entity_id_format, parts = ["entity", "area", "device", "floor", "parent_device"];
+    if (!Array.isArray(f) || f.some((x) => !parts.includes(x)) || new Set(f).size !== f.length || !f.includes("entity"))
+      throw err(400, "The entity ID format needs the Entity part, each part once");
+    SETTINGS = { ...SETTINGS, entity_id_format: [...f] };
+    return { settings: SETTINGS };
+  }
   if (method === "POST" && path === "magnolia_proxy/hide_sources") {
     // Mirrors storage.hide_sources: every proxy's source still shown, if it is in the registry.
     const hidden = [];

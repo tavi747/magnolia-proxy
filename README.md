@@ -26,6 +26,7 @@ With Magnolia Proxy, your dashboards and automations use the **proxy** instead. 
 - [Replacing a device](#replacing-a-device)
 - [Organizing devices and proxies](#organizing-devices-and-proxies)
 - [Backup & restore](#backup--restore)
+- [Settings](#settings)
 - [Supported entity types](#supported-entity-types)
 - [Services and REST API](#services-and-rest-api)
 - [Development](#development)
@@ -94,7 +95,7 @@ On a virtual device's page, select **Add proxy**. Give the proxy a name and choo
 <img src="docs/screenshots/new-proxy-takeover.png" alt="The New proxy form for a light, with Take over the source's name and ID ticked" width="560">
 
 - **Take over the source's name and ID.** Tick this to give the proxy the source's name and entity ID, while the source is renamed with a suffix such as `_source`. Both IDs are filled in for you and you can change them. Dashboards and automations that used the old ID then follow the proxy. The source must have a unique ID (be in the entity registry) to be renamed.
-- **Entity ID.** Without the takeover, the proxy's entity ID is suggested from its name and device, and you can type your own.
+- **Entity ID.** Without the takeover, the proxy's entity ID is suggested from the [entity ID format](#settings) (by default its name and device), and you can type your own.
 - **Hide the source entity.** Ticked by default: once the proxy exists, the source is hidden in Home Assistant, so dashboards and entity pickers offer only the proxy. The proxy keeps mirroring it. Deleting the last proxy of a source, or pointing that proxy at another source, shows the source again (unless you hid it yourself). **Proxy an existing device** has the same option for all its entities.
 - **Icon.** A new proxy copies the source's current icon (its custom icon, if it has one). This is a one-time copy, so you can change the proxy's icon afterwards in Home Assistant.
 
@@ -106,7 +107,7 @@ Select a proxy to open it. You can rename it, change or copy its entity ID, poin
 
 <img src="docs/screenshots/proxy-details.png" alt="The Energy proxy opened, with its entity ID, name, source entity, and Save changes, Move to… and Delete">
 
-**Changing the entity ID.** Edit the **Entity ID** field and select **Save changes**. The revert button next to it fills in the ID Home Assistant would give the proxy by default, following your entity ID format; if that ID is taken, `_2`, `_3`, … is added. Nothing changes until you save. Dashboards and automations that use the old ID need updating.
+**Changing the entity ID.** Edit the **Entity ID** field and select **Save changes**. The revert button next to it fills in the proxy's default ID, following the [entity ID format](#settings) in Settings; if that ID is taken, `_2`, `_3`, … is added. Nothing changes until you save. Dashboards and automations that use the old ID need updating.
 
 **Source renames are followed.** If you change a source's entity ID in Home Assistant (for example in **Settings → Entities**), every proxy that uses it switches to the new ID right away, and keeps it after a restart. Energy proxies keep their totals.
 
@@ -198,6 +199,18 @@ Added proxies take back their entity IDs (if free) and their energy totals; exis
 
 Home Assistant's own backups (**Settings → System → Backups**) include Magnolia Proxy too.
 
+## Settings
+
+The cog button next to **New device** opens **Settings**.
+
+**Entity ID format for new proxies** chooses what a new proxy's entity ID is built from, like Home Assistant's own *Entity ID format for new entities*: **Entity** (the proxy's name), **Area**, **Device**, **Floor** and **Parent device** (the device the source's device is part of or connects through, such as a power strip). Drag the parts into order (or focus one and press ← →), remove one with its ×, and add one with **Add**. **Entity** is always there. The default is **Entity, Device**.
+
+- Parts without a value are left out.
+- A first part that just repeats the entity type is dropped: a proxy named *Switch* on the device *Living Room Brad 1* gets `switch.living_room_brad_1`, not `switch.switch_living_room_brad_1`.
+- If the ID is taken, `_2`, `_3`, … is added.
+
+The format applies to the suggested IDs when you add a proxy or proxy an existing device, and to the revert button of a proxy's entity ID. Proxies you already have keep their IDs.
+
 ## Supported entity types
 
 | Proxy type | What it does |
@@ -226,6 +239,7 @@ Everything the panel does goes through a REST API under `/api/magnolia_proxy/`, 
 | Replace a device | `POST /api/magnolia_proxy/replace_plan` (`virtual_device_id`, `target_device_id`: plan the matches), then `POST /api/magnolia_proxy/replace_apply` (`match_state`, `remove`: proxy ID → the old source's new ID) |
 | Hide every proxy's source entity | `POST /api/magnolia_proxy/hide_sources` (returns the IDs it hid) |
 | Recorded energy meters to continue | `GET /api/magnolia_proxy/energy_history?unit=kWh` |
+| Settings | `GET` / `PATCH /api/magnolia_proxy/settings` (`entity_id_format`: a list of `entity`, `area`, `device`, `floor`, `parent_device`, with `entity`) |
 | Backup | `GET /api/magnolia_proxy/export` |
 | Restore | `POST /api/magnolia_proxy/import` (`backup`, `mode`: `merge` or `replace`, `dry_run`) |
 
