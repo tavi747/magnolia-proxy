@@ -6,7 +6,9 @@ floor and name, and the source device's parent ("parent_device", e.g. the
 power strip of a socket). Parts without a value are left out. A leading
 token equal to the domain is dropped, so a proxy named "Switch" on the device
 "Living Room Brad 1" gets switch.living_room_brad_1, not
-switch.switch_living_room_brad_1. A taken ID gets _2, _3, ... added.
+switch.switch_living_room_brad_1. A part another part already contains is
+left out too (name "Desk Lamp" on the device "Livingroom Desk Lamp" gives
+livingroom_desk_lamp). A taken ID gets _2, _3, ... added.
 
 The panel builds the same IDs in JavaScript for its previews; keep the two in
 step.
@@ -58,12 +60,38 @@ def format_object_id(
     values holds each part's text, e.g. {"entity": "Desk", "device": "Office"}.
     A first token equal to the domain is dropped, unless nothing else is left.
     """
-    obj = "_".join(
-        s for s in (slugify(values.get(part) or "") for part in fmt) if s
-    )
+    parts = [s for s in (slugify(values.get(part) or "") for part in fmt) if s]
+    obj = "_".join(drop_repeated_parts(parts))
     if obj.startswith(f"{domain}_"):
         obj = obj[len(domain) + 1 :]
     return obj or domain
+
+
+def _contains(outer: list[str], inner: list[str]) -> bool:
+    """Return True if the tokens of inner appear, in a row, in outer."""
+    n = len(inner)
+    return any(outer[i : i + n] == inner for i in range(len(outer) - n + 1))
+
+
+def drop_repeated_parts(parts: list[str]) -> list[str]:
+    """Leave out a part that another part already contains.
+
+    With the name "Desk Lamp" on the device "Livingroom Desk Lamp",
+    desk_lamp is in livingroom_desk_lamp, so the ID is livingroom_desk_lamp,
+    not desk_lamp_livingroom_desk_lamp. Of two equal parts the first stays.
+    """
+    tokens = [p.split("_") for p in parts]
+    keep = []
+    for i, mine in enumerate(tokens):
+        repeated = any(
+            j != i
+            and _contains(other, mine)
+            and (len(other) > len(mine) or j < i)
+            for j, other in enumerate(tokens)
+        )
+        if not repeated:
+            keep.append(parts[i])
+    return keep
 
 
 def available_entity_id(

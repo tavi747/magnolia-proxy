@@ -254,3 +254,28 @@ async def test_a_name_that_is_the_source_id_is_left_out(hass):
     q = await store.async_create_proxy("plug", "switch.plug", None)
     await hass.async_block_till_done()
     assert store.proxy_entity_id(q) == "switch.plug_2"
+
+
+async def test_a_part_another_part_contains_is_left_out(hass):
+    """Desk Lamp on Livingroom Desk Lamp: livingroom_desk_lamp, also on revert."""
+    store = await _setup(hass)
+    dev = await store.async_create_device("Livingroom Desk Lamp")
+    p = await store.async_create_proxy("Desk Lamp", "switch.plug", dev["id"])
+    await hass.async_block_till_done()
+    assert store.proxy_entity_id(p) == "switch.livingroom_desk_lamp"
+    assert store.default_proxy_entity_id(p["id"]) == "switch.livingroom_desk_lamp"
+    assert store.plan_entity_id_reset() == []
+
+
+def test_drop_repeated_parts():
+    """Only whole tokens in a row count; of two equal parts the first stays."""
+    fmt = ["entity", "device"]
+    assert format_object_id("light", {"entity": "Lamp", "device": "Lamp"}, fmt) == "lamp"
+    assert (
+        format_object_id("light", {"entity": "Lamp", "device": "Lampshade"}, fmt)
+        == "lamp_lampshade"
+    )
+    assert (
+        format_object_id("light", {"entity": "Desk Light Lamp", "device": "Desk Lamp"}, fmt)
+        == "desk_light_lamp_desk_lamp"
+    )
