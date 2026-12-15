@@ -43,6 +43,7 @@ from .const import (
 )
 from .energy_history import async_get_energy_history
 from .naming import available_entity_id, clean_settings, format_object_id
+from .units import convert_unit, units_compatible
 from .registry_devices import (
     device_by_identifier,
     device_display_name,
@@ -452,6 +453,8 @@ class MagnoliaProxyStore:
         )
         unit = entity_unit(self.hass, entity_id)
         if not unit:
+            unit = proxy.get("unit")
+        if not unit:
             unit = (self.energy.get(proxy["id"]) or {}).get("unit")
         if not unit:
             unit = entity_unit(self.hass, proxy.get("source_entity"))
@@ -464,15 +467,28 @@ class MagnoliaProxyStore:
             raise ValueError(
                 "An energy proxy can only use an energy sensor as its source"
             )
-        # Units must match exactly; a proxy without a unit only takes a
-        # source without one.
+        # Units must be the same or convertible (Wh for a kWh proxy); a proxy
+        # without a unit only takes a source without one.
         unit = self.proxy_unit(proxy)
         new_unit = entity_unit(self.hass, entity_id)
-        if new_unit != unit:
+        if not units_compatible(unit, new_unit):
             raise ValueError(
                 f"Unit mismatch: proxy uses '{unit or 'no unit'}', "
                 f"{entity_id} uses '{new_unit or 'no unit'}'"
             )
+
+    def assign_proxy_source(self, proxy: dict[str, Any], entity_id: str) -> None:
+        """Point a proxy at a new (validated) source, keeping the proxy's unit.
+
+        A source in another unit of the same kind gets its readings converted
+        into the proxy's unit, so the proxy's history continues unbroken.
+        """
+        unit = self.proxy_unit(proxy)
+        proxy["source_entity"] = entity_id
+        if unit and entity_unit(self.hass, entity_id) != unit:
+            proxy["unit"] = unit
+        else:
+            proxy.pop("unit", None)
 
     def proxies_for_entry(
         self, entry: config_entries.ConfigEntry
@@ -903,9 +919,12 @@ class MagnoliaProxyStore:
 
         state = self.hass.states.get(new_source)
         current = _parse_reading(state.state) if state is not None else None
-        unit = (self.energy.get(proxy["id"]) or {}).get("unit") or entity_unit(
-            self.hass, new_source
-        )
+        unit = (self.energy.get(proxy["id"]) or {}).get("unit") or self.proxy_unit(
+            proxy
+        ) or entity_unit(self.hass, new_source)
+        if current is not None:
+            # The total stays in the proxy's unit, also for a Wh source.
+            current = convert_unit(current, entity_unit(self.hass, new_source), unit)
         if mode == "source" and current is None:
             raise ValueError(f"{new_source} has no current reading to start from")
         return {
@@ -1020,7 +1039,7 @@ class MagnoliaProxyStore:
             changed = True
         old_source = proxy["source_entity"]
         if source_changed:
-            proxy["source_entity"] = source_entity
+            self.assign_proxy_source(proxy, source_entity)
             changed = True
         if changed:
             if seed is not None:

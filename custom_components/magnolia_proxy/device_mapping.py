@@ -25,6 +25,7 @@ from .registry_devices import (
     parent_device,
     parent_device_name,
 )
+from .units import units_compatible
 from .storage import (
     MagnoliaProxyStore,
     entity_unit,
@@ -177,13 +178,13 @@ def plan_device_replacement(
         proxy_eid = _find_proxy_entity_id(ent_reg, proxy_id, locked_domain)
 
         # Hard limits, also enforced when the mapping is applied: the unit must
-        # be identical (no unit only matches no unit, VA only VA), and energy
-        # proxies only take energy sensors.
+        # be the same or convertible (Wh/kWh/MWh, W/kW; no unit only matches no
+        # unit, VA never matches W), and energy proxies only take energy sensors.
         energy_only = store.is_energy_proxy(proxy)
         unit = store.proxy_unit(proxy)
 
         def _allowed(entity_id: str) -> bool:
-            if entity_unit(hass, entity_id) != unit:
+            if not units_compatible(unit, entity_unit(hass, entity_id)):
                 return False
             if energy_only:
                 return is_energy_entity(hass, entity_id)
@@ -361,7 +362,7 @@ async def apply_proxy_mappings(
             continue
         if seed is not None:
             seeds[proxy_id] = seed
-        proxy["source_entity"] = new_source
+        store.assign_proxy_source(proxy, new_source)
         affected_devices.add(proxy.get("virtual_device_id"))
 
     if affected_devices:

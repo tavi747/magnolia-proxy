@@ -84,6 +84,8 @@ async def async_export_backup(store: MagnoliaProxyStore) -> dict[str, Any]:
                 "virtual_device_id": proxy.get("virtual_device_id") or None,
                 "entity_id": entity_id,
                 "icon": reg_entry.icon if reg_entry else None,
+                # Set when the source's readings are converted into this unit.
+                "unit": proxy.get("unit") or None,
             }
         )
 
@@ -193,6 +195,7 @@ def validate_backup(data: Any) -> dict[str, Any]:
             "virtual_device_id": dev_id,
             "entity_id": entity_id,
             "icon": _opt_str(item, "icon", where),
+            "unit": _opt_str(item, "unit", where),
         }
 
     entity_ids = [p["entity_id"] for p in proxies.values() if p["entity_id"]]
@@ -455,6 +458,12 @@ async def async_import_backup(
             # An energy proxy keeps its total and counts on from the new source.
             proxy["source_entity"] = wanted["source_entity"]
             reload_hosts.add(proxy.get("virtual_device_id"))
+        if (proxy.get("unit") or None) != wanted["unit"]:
+            if wanted["unit"]:
+                proxy["unit"] = wanted["unit"]
+            else:
+                proxy.pop("unit", None)
+            reload_hosts.add(proxy.get("virtual_device_id"))
         _claim_entity_id(store, proxy, wanted["entity_id"])
         _set_icon(store, proxy, wanted["icon"])
 
@@ -478,6 +487,8 @@ async def async_import_backup(
             "source_entity": wanted["source_entity"],
             "virtual_device_id": wanted["virtual_device_id"],
         }
+        if wanted["unit"]:
+            record["unit"] = wanted["unit"]
         proxies[pid] = record
         if (energy := backup["energy"].get(pid)) is not None:
             # The first reading after the import becomes the baseline, so only
