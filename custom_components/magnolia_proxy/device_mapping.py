@@ -429,3 +429,39 @@ def list_real_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
 
     results.sort(key=lambda item: item["name"].lower())
     return results
+
+
+# What a replace can do with a proxy that has nothing to follow on the new
+# device. The old source is never renamed: proxies are what dashboards show.
+UNMATCHED_ACTIONS = ("disable", "hide", "delete")
+
+
+async def async_set_aside_proxy(
+    store: MagnoliaProxyStore, proxy_id: str, action: str
+) -> None:
+    """Disable, hide or delete a proxy entity, leaving its source untouched.
+
+    Disable and hide keep the proxy (on its old source), so it can be turned
+    back on or pointed at another source later. Raises ValueError if the
+    proxy can't be set aside that way.
+    """
+    if action not in UNMATCHED_ACTIONS:
+        raise ValueError(f"Unknown action: {action}")
+    proxy = store.get_proxy(proxy_id)
+    if proxy is None:
+        raise ValueError("Unknown proxy_id")
+    if action == "delete":
+        await store.async_delete_proxy(proxy_id)
+        return
+    entity_id = store.proxy_entity_id(proxy)
+    if entity_id is None:
+        raise ValueError(
+            "This proxy has no entity yet: add its device to Home Assistant first"
+        )
+    ent_reg = er.async_get(store.hass)
+    if action == "disable":
+        ent_reg.async_update_entity(
+            entity_id, disabled_by=er.RegistryEntryDisabler.USER
+        )
+    else:
+        ent_reg.async_update_entity(entity_id, hidden_by=er.RegistryEntryHider.USER)

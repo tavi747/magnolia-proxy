@@ -1135,31 +1135,17 @@ function matchOffer(it, pick, sm){
     title: "Turn the new source on after replacing",
     desc: `The old source doesn&rsquo;t report a state; <span class="mono">${esc(pick)}</span> is <b>off</b>.` };
 }
-// A proxy with nothing to follow on the new device can be removed, and its old
-// source renamed out of the way (e.g. a smart plug's switch when the new plug
-// only meters), so dashboards stop showing the old device's entity.
-// switch.plug_source (a taken-over source) -> switch.plug_old; others get "_old" added.
-const retireDefault = it => it.current_source_entity.replace(/_source$/, "") + "_old";
-const retireRenamable = it => !!srcMap()[it.current_source_entity]?.renamable;
-function retireCheck(it, v){
-  const t = (v || "").trim().toLowerCase(), dom = it.current_source_entity.split(".")[0];
-  if (!t) return "";
-  if (!VALID_EID.test(t) || t.split(".")[0] !== dom) return `Use a valid ${dom}.object_id.`;
-  if (t === it.current_source_entity) return "Must differ from the source's current ID.";
-  if (t !== it.proxy_entity_id && usedIds().has(t)) return "Already in use.";
-  return "";
-}
-function retireHint(it, v){
-  const k = retireCheck(it, v), t = (v || "").trim().toLowerCase();
-  return k ? `<span class="bad">${esc(k)}</span>`
-    : t ? `${esc(it.current_source_entity)} is renamed to this ID, so dashboards and automations no longer find it.`
-    : "Empty removes the proxy and keeps the source&rsquo;s ID unchanged.";
-}
-// Proxy id -> new ID for the old source ("" keeps it) for the proxies marked for removal.
-function retireWanted(s){
+// A proxy with nothing to follow on the new device can be disabled, hidden or
+// deleted. Its old source is never renamed: dashboards show the proxy, not it.
+const ASIDE = {
+  disable: ["Disable the proxy", "It stays set up on the old source, but Home Assistant stops updating it. You can turn it back on later."],
+  hide: ["Hide the proxy", "It keeps working on the old source, but isn&rsquo;t shown on auto-generated dashboards."],
+  delete: ["Delete the proxy", "It&rsquo;s removed for good. The old source isn&rsquo;t touched."],
+};
+// Proxy id -> "disable" | "hide" | "delete" for the unmatched proxies set aside.
+function asideWanted(s){
   const out = {};
-  s.items.forEach(it => { if (it.conflict_reason === "no_matching_entity" && s.retire[it.proxy_id])
-    out[it.proxy_id] = retireRenamable(it) ? (s.retireId[it.proxy_id] ?? retireDefault(it)).trim().toLowerCase() : ""; });
+  s.items.forEach(it => { const a = s.aside[it.proxy_id]; if (it.conflict_reason === "no_matching_entity" && ASIDE[a]) out[it.proxy_id] = a; });
   return out;
 }
 // After a replace: each proxy's state before/after and the automations to check.
@@ -1173,15 +1159,13 @@ function reportHtml(rep){
   const ps = rep.proxies || [], old = rep.old_device || [];
   let h = "";
   if (old.length) h += `<div class="rpw"><strong>Still uses the old device</strong><p>A replace doesn&rsquo;t change these. They refer to the old device or its entities directly; point them at the proxy instead.</p><ul class="refs">${old.map(r => refHtml(r, (r.reasons||[]).join(" · "))).join("")}</ul></div>`;
-  const rm = rep.removed || [];
+  const rm = rep.set_aside || [];
+  const DONE = { disable:"Disabled", hide:"Hidden", delete:"Deleted" };
   if (rm.length) h += `<ul class="rp">` + rm.map(r => {
     const users = r.used_by || [];
-    let st = `<div class="cur">${esc(r.entity_id || "")}</div>`;
-    st += r.source_after !== r.old_source
-      ? `<p class="hint">Proxy removed; <span class="mono">${esc(r.old_source)}</span> renamed to <span class="mono">${esc(r.source_after)}</span>.</p>`
-      : `<p class="hint">Proxy removed; <span class="mono">${esc(r.old_source)}</span> keeps its ID.</p>`;
-    if (users.length) st += `<div class="fl" style="margin-top:10px">Used the removed IDs</div><ul class="refs">${users.map(u => refHtml(u, (u.reasons||[]).join(" · "))).join("")}</ul>`;
-    return `<li><div class="top"><strong>${esc(r.name)}</strong>${users.length ? '<span class="tag warn">Check</span>' : '<span class="tag">Removed</span>'}</div>${st}</li>`;
+    let st = `<div class="cur">${esc(r.entity_id || "")}</div><p class="hint">${r.action === "delete" ? "Proxy deleted; its old source keeps its ID." : r.action === "disable" ? "Proxy disabled. Turn it back on in its entity settings." : "Proxy hidden. It still works."}</p>`;
+    if (users.length) st += `<div class="fl" style="margin-top:10px">Still use it</div><ul class="refs">${users.map(u => refHtml(u, (u.reasons||[]).join(" · "))).join("")}</ul>`;
+    return `<li><div class="top"><strong>${esc(r.name)}</strong>${users.length ? '<span class="tag warn">Check</span>' : `<span class="tag">${DONE[r.action] || ""}</span>`}</div>${st}</li>`;
   }).join("") + `</ul>`;
   h += `<ul class="rp">` + ps.map(p => {
     const onOff = v => v === "on" || v === "off", changed = onOff(p.before) && onOff(p.after) && p.before !== p.after;
@@ -1499,7 +1483,7 @@ function renderSheet(){
       body = reportHtml(s.report);
       foot = `<button class="btn primary grow" data-act="sheet-close">Done</button>`;
     } else {
-      const sm = srcMap(), chosen = s.chosen || {}; let changes = 0, open = 0, retireBad = false;
+      const sm = srcMap(), chosen = s.chosen || {}; let changes = 0, open = 0;
       const items = s.items.map(it => {
         const pick = s.picks[it.proxy_id] || ""; const p = findProxy(it.proxy_id);
         if (pick && pick !== it.current_source_entity) changes++;
@@ -1534,22 +1518,23 @@ function renderSheet(){
             ${radio("rpm-"+it.proxy_id,"zero",m==="zero","Restart at 0","","rp.mode",it.proxy_id)}
             ${radio("rpm-"+it.proxy_id,"source",m==="source","Start at new reading",`${esc(fmtNum(inProxyUnit(p, sm[pick])))} ${esc(p.unit||"")}`,"rp.mode",it.proxy_id)}</fieldset>`;
         }
-        let retire = "";
+        let aside = "";
         if (none) {
-          const on = !!s.retire[it.proxy_id], canRen = retireRenamable(it), rid = s.retireId[it.proxy_id] ?? retireDefault(it);
-          if (on) { changes++; if (canRen && retireCheck(it, rid)) retireBad = true; }
-          retire = `<label class="rc" style="margin:10px 0 0"><input type="checkbox" data-bind="rp.retire" data-id="${esc(it.proxy_id)}" ${on?"checked":""}><span class="rd sq"></span><span><span class="rt">${canRen ? "Remove this proxy and rename the old source" : "Remove this proxy"}</span><span class="rs">${canRen
-              ? `The new device has nothing for it to follow. The proxy is deleted and <span class="mono">${esc(it.current_source_entity)}</span> gets a new ID, so it no longer shows on dashboards.`
-              : `The new device has nothing for it to follow. <span class="mono">${esc(it.current_source_entity)}</span> has no unique ID, so it can&rsquo;t be renamed.`}</span></span></label>` +
-            (on && canRen ? `<div class="field" style="margin:10px 0 0"><label class="l" for="rpr-${esc(it.proxy_id)}">Old source&rsquo;s new ID</label><input class="in mono" id="rpr-${esc(it.proxy_id)}" data-bind="rp.retireId" data-id="${esc(it.proxy_id)}" value="${esc(rid)}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${esc(retireDefault(it))}"><p class="hint" id="rprh-${esc(it.proxy_id)}">${retireHint(it, rid)}</p></div>` : "");
+          const a = ASIDE[s.aside[it.proxy_id]] ? s.aside[it.proxy_id] : "";
+          if (a) changes++;
+          // Disable and hide need the proxy's entity; one not added to HA yet can only be deleted.
+          const acts = it.proxy_entity_id ? ["disable", "hide", "delete"] : ["delete"];
+          aside = `<fieldset style="margin:10px 0 0"><legend class="fl">The new device has nothing for it to follow</legend>
+            ${radio("rpa-"+it.proxy_id, "", !a, "Keep it as it is", `Still follows <span class="mono">${esc(it.current_source_entity)}</span>.`, "rp.aside", it.proxy_id)}
+            ${acts.map(k => radio("rpa-"+it.proxy_id, k, a === k, ASIDE[k][0], ASIDE[k][1], "rp.aside", it.proxy_id)).join("")}</fieldset>`;
         }
         const mt = matchOffer(it, pick, sm), mOn = mt && (s.match[it.proxy_id] ?? mt.dflt);
         const matchHtml = mt ? `<label class="rc" style="margin:10px 0 0"><input type="checkbox" data-bind="rp.match" data-id="${esc(it.proxy_id)}" ${mOn?"checked":""}><span class="rd sq"></span><span><span class="rt">${esc(mt.title)}</span><span class="rs">${mt.desc}</span></span></label>` : "";
         return `<li><div class="top"><strong>${esc(it.proxy_name)}</strong><span class="tag">${esc(it.locked_domain)}</span>${tag}</div>
-          <div class="cur">now: ${esc(it.current_source_entity)}</div>${none && s.retire[it.proxy_id] ? "" : sel}${modes}${matchHtml}${retire}</li>`;
+          <div class="cur">now: ${esc(it.current_source_entity)}</div>${none ? "" : sel}${modes}${matchHtml}${aside}</li>`;
       }).join("");
       body = `<p style="color:var(--text2)">Matched against <b style="color:var(--text)">${esc(s.targetName)}</b>.${open?` <span style="color:var(--mp-warn-text)">${plural(open,"proxy").replace("proxys","proxies")} need${open===1?"s":""} a choice.</span>`:""}</p><ul class="rp">${items}</ul>`;
-      foot = `<button class="btn" data-act="rp-back">Back</button><button class="btn primary" data-act="rp-apply" ${(!changes||busy||retireBad||Object.values(s.badPick).some(Boolean))?"disabled":""}>${busy?"Applying…":changes?`Apply ${plural(changes,"change")}`:"Nothing to apply"}</button>`;
+      foot = `<button class="btn" data-act="rp-back">Back</button><button class="btn primary" data-act="rp-apply" ${(!changes||busy||Object.values(s.badPick).some(Boolean))?"disabled":""}>${busy?"Applying…":changes?`Apply ${plural(changes,"change")}`:"Nothing to apply"}</button>`;
     }
   } else if (s.type === "backup") {
     ({ title, body, foot } = backupSheet(s, busy));
@@ -1861,12 +1846,12 @@ const ACT = {
     if (l) l.innerHTML = nd ? devListHtml(s, "nd.target", "nd-target") : rpListHtml(s);
     focusByFid(fid);
   },
-  "replace": () => { const g = group(); openSheet({ type:"replace", step:1, name:g.name, target:"", q:"", match:{}, items:[], picks:{}, pickText:{}, badPick:{}, modes:{}, retire:{}, retireId:{} }); },
+  "replace": () => { const g = group(); openSheet({ type:"replace", step:1, name:g.name, target:"", q:"", match:{}, items:[], picks:{}, pickText:{}, badPick:{}, modes:{}, aside:{} }); },
   "rp-plan": async () => {
     const s = S.sheet; let r;
     const rd = S.data.real_devices.find(x => x.id === s.target);
     const ok = await act(async () => { r = await api("POST", "magnolia_proxy/replace_plan", { virtual_device_id:S.sel, target_device_id:s.target }); }, null, true);
-    if (ok && S.sheet) { s.items = r.items; s.targetName = rd?.name || s.target; s.picks = {}; s.pickText = {}; s.badPick = {}; s.chosen = {}; s.match = {}; s.retire = {}; s.retireId = {}; r.items.forEach(it => { s.picks[it.proxy_id] = it.selected_source_entity || ""; s.pickText[it.proxy_id] = s.picks[it.proxy_id]; }); s.step = 2; render(); $(".sheet")?.focus({preventScroll:true}); }
+    if (ok && S.sheet) { s.items = r.items; s.targetName = rd?.name || s.target; s.picks = {}; s.pickText = {}; s.badPick = {}; s.chosen = {}; s.match = {}; s.aside = {}; r.items.forEach(it => { s.picks[it.proxy_id] = it.selected_source_entity || ""; s.pickText[it.proxy_id] = s.picks[it.proxy_id]; }); s.step = 2; render(); $(".sheet")?.focus({preventScroll:true}); }
   },
   "rp-back": () => { S.sheet.step = 1; S.sheet.error = null; render(); },
   "rp-apply": async () => {
@@ -1874,15 +1859,15 @@ const ACT = {
     s.items.forEach(it => { const pick = s.picks[it.proxy_id]; if (pick && pick !== it.current_source_entity) { mappings[it.proxy_id] = pick; const p = findProxy(it.proxy_id); if (p && p.is_energy) energy_modes[it.proxy_id] = s.modes[it.proxy_id] || "continue"; } });
     const names = Object.fromEntries(s.items.map(it => [it.proxy_id, it.proxy_name]));
     const match_state = Object.fromEntries(Object.entries(matchWanted(s)).filter(([k]) => k in mappings));
-    const remove = retireWanted(s), nMap = Object.keys(mappings).length, nRm = Object.keys(remove).length;
-    const ok = await act(async () => { res = await api("POST", "magnolia_proxy/replace_apply", { mappings, energy_modes, match_state, remove }); }, null, true);
+    const unmatched = asideWanted(s), nMap = Object.keys(mappings).length, nRm = Object.keys(unmatched).length;
+    const ok = await act(async () => { res = await api("POST", "magnolia_proxy/replace_apply", { mappings, energy_modes, match_state, unmatched }); }, null, true);
     if (ok) {
       S.expanded = null;
       const rej = (res.rejected || []);
-      const rejMsg = rej.length ? `${rej.length} of ${nMap + nRm} could not be applied: ${rej.map(i => names[i] || i).join(", ")}. Their sources did not pass validation or could not be renamed.` : "";
+      const rejMsg = rej.length ? `${rej.length} of ${nMap + nRm} could not be applied: ${rej.map(i => names[i] || i).join(", ")}. Their sources did not pass validation, or the proxy could not be set aside.` : "";
       if (S.sheet && res.report) { Object.assign(S.sheet, { step:3, report:res.report, error: rejMsg || null, scrollKeep:0 }); render(); }
       else { S.sheet = null; if (rejMsg) S.error = rejMsg; render(); }
-      if (!rej.length) toast([nMap ? "Replaced " + plural(nMap, "source") : "", nRm ? (nMap ? "removed " : "Removed ") + plural(nRm, "proxy").replace("proxys","proxies") : ""].filter(Boolean).join(", "));
+      if (!rej.length) toast([nMap ? "Replaced " + plural(nMap, "source") : "", nRm ? (nMap ? "set aside " : "Set aside ") + plural(nRm, "proxy").replace("proxys","proxies") : ""].filter(Boolean).join(", "));
     }
   },
   "nav": el => { closeSheet(); history.pushState(null, "", el.dataset.path); window.dispatchEvent(new CustomEvent("location-changed", { detail:{ replace:false } })); },
@@ -2002,15 +1987,7 @@ function bind(path, el, type){
     }
     case "rp.mode": S.sheet.modes[id] = v; break;
     case "rp.match": S.sheet.match[id] = el.checked; break;
-    case "rp.retire": { const s = S.sheet; s.retire[id] = el.checked; s.scrollKeep = $(".sbody")?.scrollTop ?? null; render(); break; }
-    case "rp.retireId": {
-      // Update the hint in place; re-render only when validity flips (Apply button).
-      const s = S.sheet, it = s.items.find(i => i.proxy_id === id); if (!it) break;
-      const was = !!retireCheck(it, s.retireId[id] ?? retireDefault(it)); s.retireId[id] = v;
-      if (was !== !!retireCheck(it, v)) { s.scrollKeep = $(".sbody")?.scrollTop ?? null; render(); }
-      else { const h = root.getElementById("rprh-" + id); if (h) h.innerHTML = retireHint(it, v); }
-      break;
-    }
+    case "rp.aside": { const s = S.sheet; s.aside[id] = v; s.scrollKeep = $(".sbody")?.scrollTop ?? null; render(); break; }
     case "fmt.q": {
       const s = S.sheet; s.q = v;
       const left = ID_PARTS.filter(([k]) => !s.fmt.includes(k)), q = v.trim().toLowerCase(), opts = left.filter(([, l]) => l.toLowerCase().includes(q));
@@ -2020,7 +1997,7 @@ function bind(path, el, type){
     case "rn.name": { S.sheet.name = v; const b = $('[data-act="do-rename-device"]'); if (b) b.disabled = !v.trim() || v.trim() === S.sheet.orig || S.busy; break; }
   }
 }
-const TEXTUAL = new Set(["fmt.q","q","rp.q","at.q","nd.q","nd.vname","nd.id","edit.name","edit.eid","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","rp.retireId","nd.name","rn.name"]);
+const TEXTUAL = new Set(["fmt.q","q","rp.q","at.q","nd.q","nd.vname","nd.id","edit.name","edit.eid","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","nd.name","rn.name"]);
 root.addEventListener("input", e => {
   const b = e.target.dataset && e.target.dataset.bind; if (b && TEXTUAL.has(b)) bind(b, e.target, "input");
   const sid = e.target.dataset && e.target.dataset.sug;
