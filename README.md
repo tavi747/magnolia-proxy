@@ -144,7 +144,7 @@ Depending on the devices, the replace also offers:
 - **Energy totals.** For each energy proxy: continue the running total (the default), restart at 0, or start at the new meter's reading.
 - **Keep on/off states.** A replace reloads the device, and a switch, light or fan proxy comes back with the new source's state, without an on → off change that automations could react to. When the old and new states differ, you can turn the new source on or off to match. When the old device no longer reports a state, you can turn the new source on.
 - **Switches as lights, fans and more.** When the new device only has a switch (relays, smart plugs), a light, fan, cover, lock, siren or valve proxy can still follow it: the switch is wrapped in a Home Assistant **Show as** (`switch_as_x`) helper of the proxy's type, which becomes the source.
-- **Remove proxies the new device can't serve.** When a proxy has no match (for example the switch of a smart plug replaced by one that only meters power), you can delete that proxy and rename its old source out of the way, so the old entity no longer shows on dashboards. The new ID defaults to the source's ID with `_old` (a taken-over `…_source` becomes `…_old`), and you can change it; leave it empty to delete the proxy without renaming the source.
+- **Set aside proxies the new device can't serve.** When a proxy has no match (for example the switch of a smart plug replaced by one that only meters power), you can disable, hide or delete that proxy. Its old source is never renamed: dashboards show proxies, not the sources behind them.
 
 **3. Review what changed.** The panel shows each proxy's state before and after, and the automations and scripts that use it, with links to their editors. At the top, **Still uses the old device** lists the automations and scripts that refer to the old device or its entities directly: a replace can't redirect those, so point them at the proxy instead.
 
@@ -240,7 +240,7 @@ Everything the panel does goes through a REST API under `/api/magnolia_proxy/`, 
 | Change or move a proxy | `PATCH /api/magnolia_proxy/proxies/{id}` (`name`, `source_entity`, `entity_id`, `virtual_device_id`: `null` to unassign) |
 | A proxy's default entity ID | `GET /api/magnolia_proxy/proxies/{id}/default_entity_id` (`?name=` to preview another name; changes nothing) |
 | Delete a proxy | `DELETE /api/magnolia_proxy/proxies/{id}`; add `?rename_source=1` to give the source the proxy's ID |
-| Replace a device | `POST /api/magnolia_proxy/replace_plan` (`virtual_device_id`, `target_device_id`: plan the matches), then `POST /api/magnolia_proxy/replace_apply` (`match_state`, `remove`: proxy ID → the old source's new ID) |
+| Replace a device | `POST /api/magnolia_proxy/replace_plan` (`virtual_device_id`, `target_device_id`: plan the matches), then `POST /api/magnolia_proxy/replace_apply` (`match_state`, `unmatched`: proxy ID → `disable`, `hide` or `delete`) |
 | Hide every proxy's source entity | `POST /api/magnolia_proxy/hide_sources` (returns the IDs it hid) |
 | Recorded energy meters to continue | `GET /api/magnolia_proxy/energy_history?unit=kWh` |
 | Settings | `GET` / `PATCH /api/magnolia_proxy/settings` (`entity_id_format`: a list of `entity`, `area`, `device`, `floor`, `parent_device`, with `entity`) |

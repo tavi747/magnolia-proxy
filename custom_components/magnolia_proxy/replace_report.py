@@ -145,36 +145,29 @@ def _ref(hass: HomeAssistant, entity_id: str) -> dict[str, Any]:
     }
 
 
-def removed_entry(
+def set_aside_entry(
     hass: HomeAssistant,
     proxy_id: str,
     name: str,
     entity_id: str | None,
-    old_source: str,
-    source_after: str,
+    action: str,
 ) -> dict[str, Any]:
-    """Describe a proxy removed by a replace and the automations it leaves broken.
+    """Describe a proxy a replace disabled, hid or deleted.
 
-    used_by lists automations/scripts that referred to the removed proxy or to
-    the old source's previous ID; neither ID exists any more for them.
+    used_by lists automations/scripts that refer to the proxy: a deleted or
+    disabled proxy no longer has a state for them. A hidden one still works.
     """
-    found: dict[str, str] = {}
-    if entity_id:
-        for u in _users_of_entity(hass, entity_id):
-            found.setdefault(u, f"uses {entity_id}")
-    if source_after != old_source:
-        for u in _users_of_entity(hass, old_source):
-            found.setdefault(u, f"uses {old_source}")
+    users = (
+        sorted(_users_of_entity(hass, entity_id))
+        if entity_id and action in ("disable", "delete")
+        else []
+    )
     return {
         "proxy_id": proxy_id,
         "name": name,
         "entity_id": entity_id,
-        "old_source": old_source,
-        "source_after": source_after,
-        "used_by": [
-            {**_ref(hass, u), "reasons": [why]}
-            for u, why in sorted(found.items())
-        ],
+        "action": action,
+        "used_by": [{**_ref(hass, u), "reasons": [f"uses {entity_id}"]} for u in users],
     }
 
 
