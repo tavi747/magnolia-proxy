@@ -25,6 +25,7 @@ from .backup import IMPORT_MODES, async_export_backup, async_import_backup
 from .device_copy import async_copy_device
 from .energy_history import async_list_energy_history, recorder_available
 from .storage import MagnoliaProxyStore, is_energy_entity, legacy_notify_actions
+from .units import unit_factors
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -186,6 +187,8 @@ class MagnoliaStateView(_MagnoliaView):
                 )
                 proxy["is_energy"] = self.store.is_energy_proxy(proxy)
                 proxy["unit"] = self.store.proxy_unit(proxy)
+                # Source units the proxy can convert from, with their factor.
+                proxy["unit_factors"] = unit_factors(proxy["unit"])
                 proxies.append(proxy)
             dev["proxies"] = proxies
 
@@ -215,6 +218,8 @@ class MagnoliaStateView(_MagnoliaView):
             )
             proxy["is_energy"] = self.store.is_energy_proxy(proxy)
             proxy["unit"] = self.store.proxy_unit(proxy)
+            # Source units the proxy can convert from, with their factor.
+            proxy["unit_factors"] = unit_factors(proxy["unit"])
             unassigned.append(proxy)
 
         return self.json(

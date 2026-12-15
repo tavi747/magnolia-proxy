@@ -29,6 +29,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from .const import DOMAIN
 from .storage import EnergyStateStore, MagnoliaProxyStore
+from .units import convert_unit, units_compatible
 
 ELECTRICAL_DEVICE_CLASSES: set[SensorDeviceClass] = {
     SensorDeviceClass.POWER,
@@ -55,19 +56,6 @@ ENERGY_TO_WH: dict[str, float] = {
     UnitOfEnergy.MEGA_WATT_HOUR: 1_000_000.0,
     UnitOfEnergy.GIGA_WATT_HOUR: 1_000_000_000.0,
 }
-
-
-def _convert_energy_unit(
-    value: float, from_unit: str | None, to_unit: str | None
-) -> float:
-    """Convert an energy value between supported energy units if both are known."""
-    if not from_unit or not to_unit or from_unit == to_unit:
-        return value
-    from_factor = ENERGY_TO_WH.get(from_unit)
-    to_factor = ENERGY_TO_WH.get(to_unit)
-    if from_factor is None or to_factor is None:
-        return value
-    return (value * from_factor) / to_factor
 
 
 def _parse_float(raw: Any) -> float | None:
@@ -161,6 +149,9 @@ class ProxySensor(SensorEntity):
         self._store = store
         self._energy_state = tracker
         self._source_entity: str = proxy_def["source_entity"]
+        # Set when the source reports in another unit of the same kind: its
+        # readings are converted into this unit, which the history is in.
+        self._proxy_unit: str | None = proxy_def.get("unit") or None
 
         self._attr_name = proxy_def["name"]
         self._attr_unique_id = f"{self._proxy_id}_sensor"
@@ -242,9 +233,15 @@ class ProxySensor(SensorEntity):
             return
 
         unit = state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
-        self._attr_native_unit_of_measurement = (
-            unit if isinstance(unit, str) and unit else None
-        )
+        unit = unit if isinstance(unit, str) and unit else None
+        if (
+            self._proxy_unit
+            and unit != self._proxy_unit
+            and units_compatible(self._proxy_unit, unit)
+        ):
+            value = convert_unit(value, unit, self._proxy_unit)
+            unit = self._proxy_unit
+        self._attr_native_unit_of_measurement = unit
 
         raw_sc = state.attributes.get(ATTR_STATE_CLASS)
         try:
@@ -270,7 +267,7 @@ class ProxySensor(SensorEntity):
         )
         if isinstance(source_unit, str) and source_unit:
             if es.unit is None:
-                es.unit = source_unit
+                es.unit = self._proxy_unit or source_unit
                 changed = True
             self._attr_native_unit_of_measurement = es.unit
         elif es.unit:
@@ -285,7 +282,7 @@ class ProxySensor(SensorEntity):
                 else None
             )
             es.baseline_raw = (
-                _convert_energy_unit(
+                convert_unit(
                     current_raw,
                     source_unit if isinstance(source_unit, str) else None,
                     self._attr_native_unit_of_measurement,
@@ -308,7 +305,7 @@ class ProxySensor(SensorEntity):
             self._attr_native_value = round(es.accumulated, 6)
             return changed
 
-        converted_val = _convert_energy_unit(
+        converted_val = convert_unit(
             raw_val,
             source_unit if isinstance(source_unit, str) else None,
             self._attr_native_unit_of_measurement,

@@ -766,14 +766,18 @@ function sugPick(input, value){
   input.dispatchEvent(new Event("input", { bubbles:true }));   // may re-render the field
   const el = root.getElementById(id); if (el) { el.focus(); el.setSelectionRange(value.length, value.length); sugClose(el); }
 }
-// Entities a proxy may point at: same domain, identical unit (none matches none) and (for energy) energy sensors, plus its current source.
+// Factor from a source's unit into the proxy's unit, or undefined if it can't be converted (Wh into kWh: 0.001; none only fits none).
+const unitFactor = (p, s) => (p.unit_factors || { [p.unit||""]: 1 })[(s && s.unit_of_measurement) || ""];
+// A source's reading in the proxy's unit, the way the proxy will count it.
+const inProxyUnit = (p, s) => { const f = unitFactor(p, s), x = Number(s?.state); return f !== undefined && Number.isFinite(x) ? x * f : s?.state; };
+// Entities a proxy may point at: same domain, same or convertible unit (none matches none) and (for energy) energy sensors, plus its current source.
 function compatOpts(p){
-  return S.data.source_entities.filter(s => s.entity_id===p.source_entity || (s.domain===p.domain && (s.unit_of_measurement||null)===(p.unit||null) && (!p.is_energy || s.is_energy)));
+  return S.data.source_entities.filter(s => s.entity_id===p.source_entity || (s.domain===p.domain && unitFactor(p, s) !== undefined && (!p.is_energy || s.is_energy)));
 }
 function editHint(p, d, opts){
   if (d.invalid) return `<span class="bad">No compatible ${esc(p.domain)} entity with this ID.</span>`;
   const cur = srcMap()[d.source];
-  return `${cur ? `<b>${esc(cur.name)}</b> · ` : ""}Locked to <b>${esc(p.domain)}</b>${p.unit?` · unit <b>${esc(p.unit)}</b>`:""}${p.is_energy?" · energy sensors only":""}.${opts.length<2?" No other compatible entity exists.":""}`;
+  return `${cur ? `<b>${esc(cur.name)}</b> · ` : ""}Locked to <b>${esc(p.domain)}</b>${p.unit?` · unit <b>${esc(p.unit)}</b>`:""}${cur && p.unit && cur.unit_of_measurement && cur.unit_of_measurement!==p.unit?` (converted from ${esc(cur.unit_of_measurement)})`:""}${p.is_energy?" · energy sensors only":""}.${opts.length<2?" No other compatible entity exists.":""}`;
 }
 function compHint(){
   const c = S.comp, src = srcMap()[c.source];
@@ -849,7 +853,7 @@ function rowHtml(p, opts = {}){
         ${entityInput({ id:"sc-"+p.id, bind:"edit.source", bindId:p.id, value:d.srcText ?? d.source, options:opts })}
         <p class="hint" id="sh-${esc(p.id)}">${editHint(p, d, opts)}</p></div>`;
     if (p.is_energy && changed) {
-      const reading = newSrc ? fmtNum(newSrc.state) : "?"; const u = p.unit||"";
+      const reading = newSrc ? fmtNum(inProxyUnit(p, newSrc)) : "?"; const u = p.unit||"";
       h += `<fieldset><legend class="fl">What happens to the total?</legend>
         ${radio("em-"+p.id,"continue",d.mode==="continue","Continue the running total",`Keeps ${esc(fmtNum(p.live_state))} ${esc(u)} and adds the new source&rsquo;s increase from now.`,"edit.mode",p.id)}
         ${radio("em-"+p.id,"zero",d.mode==="zero","Restart at 0",`Total resets; counts from the swap onward.`,"edit.mode",p.id)}
@@ -1528,7 +1532,7 @@ function renderSheet(){
           modes = `<fieldset style="margin:10px 0 0"><legend class="fl">Total for ${esc(it.proxy_name)}</legend>
             ${radio("rpm-"+it.proxy_id,"continue",m==="continue","Continue running total","","rp.mode",it.proxy_id)}
             ${radio("rpm-"+it.proxy_id,"zero",m==="zero","Restart at 0","","rp.mode",it.proxy_id)}
-            ${radio("rpm-"+it.proxy_id,"source",m==="source","Start at new reading",`${esc(fmtNum(sm[pick]?.state))} ${esc(p.unit||"")}`,"rp.mode",it.proxy_id)}</fieldset>`;
+            ${radio("rpm-"+it.proxy_id,"source",m==="source","Start at new reading",`${esc(fmtNum(inProxyUnit(p, sm[pick])))} ${esc(p.unit||"")}`,"rp.mode",it.proxy_id)}</fieldset>`;
         }
         let retire = "";
         if (none) {
