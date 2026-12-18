@@ -245,6 +245,10 @@ class MagnoliaProxyStore:
         self._devices: dict[str, dict[str, Any]] = {}
         self._proxies: dict[str, dict[str, Any]] = {}
         self._settings: dict[str, Any] = clean_settings({}, {})
+        # Source IDs Magnolia Proxy hid itself: the only ones it shows again.
+        # Another integration's "hidden by integration" looks the same in the
+        # registry, so hidden_by alone cannot tell them apart.
+        self._hidden_sources: set[str] = set()
         self.energy = EnergyStateStore(hass)
         # Source IDs this store is renaming itself; it follows those renames
         # in its own flow, so the registry listener leaves them alone.
@@ -261,16 +265,36 @@ class MagnoliaProxyStore:
             self._settings = clean_settings({}, data.get("settings") or {})
         except ValueError:
             self._settings = clean_settings({}, {})
+        if "hidden_sources" in data:
+            self._hidden_sources = set(data["hidden_sources"])
+        else:
+            # Stored before this was tracked: assume Magnolia Proxy hid any
+            # source hidden "by integration", as earlier versions did.
+            ent_reg = er.async_get(self.hass)
+            self._hidden_sources = {
+                p["source_entity"]
+                for p in self._proxies.values()
+                if (reg_entry := ent_reg.async_get(p["source_entity"])) is not None
+                and reg_entry.hidden_by == er.RegistryEntryHider.INTEGRATION
+            }
+
+    def _data_to_save(self) -> dict[str, Any]:
+        """Return everything this store writes to disk."""
+        return {
+            "devices": self._devices,
+            "proxies": self._proxies,
+            "settings": self._settings,
+            "hidden_sources": sorted(self._hidden_sources),
+        }
 
     async def async_save(self) -> None:
         """Write current virtual devices and proxy definitions to disk."""
-        await self._store.async_save(
-            {
-                "devices": self._devices,
-                "proxies": self._proxies,
-                "settings": self._settings,
-            }
-        )
+        await self._store.async_save(self._data_to_save())
+
+    @callback
+    def _schedule_save(self) -> None:
+        """Write to disk soon, for changes made outside an async flow."""
+        self._store.async_delay_save(self._data_to_save, 0)
 
     @property
     def settings(self) -> dict[str, Any]:
@@ -803,8 +827,8 @@ class MagnoliaProxyStore:
 
         None means every proxy's source. Sources already hidden, and those
         without a registry entry (no unique ID, or a notify action), are
-        skipped. They are hidden "by integration", which tells this store
-        that it may show them again once no proxy mirrors them.
+        skipped. The ones hidden here are remembered, so this store shows
+        them again once no proxy mirrors them, and only them.
         """
         if entity_ids is None:
             entity_ids = sorted({p["source_entity"] for p in self._proxies.values()})
@@ -817,15 +841,23 @@ class MagnoliaProxyStore:
             ent_reg.async_update_entity(
                 entity_id, hidden_by=er.RegistryEntryHider.INTEGRATION
             )
+            self._hidden_sources.add(entity_id)
             hidden.append(entity_id)
+        if hidden:
+            self._schedule_save()
         return hidden
 
     def _unhide_unused_source(self, entity_id: str) -> None:
         """Show a source this integration hid again if no proxy mirrors it."""
-        if any(p["source_entity"] == entity_id for p in self._proxies.values()):
+        if entity_id not in self._hidden_sources or any(
+            p["source_entity"] == entity_id for p in self._proxies.values()
+        ):
             return
+        self._hidden_sources.discard(entity_id)
+        self._schedule_save()
         ent_reg = er.async_get(self.hass)
         reg_entry = ent_reg.async_get(entity_id)
+        # Left alone if the user has since shown or re-hidden it themselves.
         if (
             reg_entry is not None
             and reg_entry.hidden_by == er.RegistryEntryHider.INTEGRATION
@@ -1296,6 +1328,11 @@ class MagnoliaProxyStore:
         Returns the entry IDs hosting those proxies (they need a reload).
         """
         moved_entries: set[str] = set()
+        if old_source in self._hidden_sources:
+            # The registry keeps hidden_by across a rename; so does this store.
+            self._hidden_sources.discard(old_source)
+            self._hidden_sources.add(new_source)
+            self._schedule_save()
         for other in self._proxies.values():
             if other["source_entity"] != old_source:
                 continue

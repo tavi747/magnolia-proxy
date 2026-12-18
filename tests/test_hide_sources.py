@@ -7,7 +7,10 @@ from custom_components.magnolia_proxy.const import (
     CONF_ENTRY_TYPE,
     DOMAIN,
     ENTRY_TYPE_HUB,
+    STORAGE_KEY,
+    STORAGE_VERSION,
 )
+from custom_components.magnolia_proxy.storage import MagnoliaProxyStore
 
 HIDER = er.RegistryEntryHider
 
@@ -111,3 +114,64 @@ async def test_hide_all_api(hass, hass_client):
 
     resp = await client.post("/api/magnolia_proxy/hide_sources", json={})
     assert (await resp.json())["hidden"] == []
+
+
+async def test_source_hidden_by_its_own_integration_stays_hidden(hass):
+    """A source hidden "by integration" before Magnolia Proxy saw it stays so."""
+    store = await _setup(hass)
+    er.async_get(hass).async_update_entity(
+        "switch.plug", hidden_by=HIDER.INTEGRATION
+    )
+    p = await store.async_create_proxy("Plug", "switch.plug", None, hide_source=True)
+    await store.async_delete_proxy(p["id"])
+    assert hidden_by(hass, "switch.plug") == HIDER.INTEGRATION
+
+    # Same when the proxy is repointed elsewhere.
+    p = await store.async_create_proxy("Plug", "switch.plug", None)
+    await store.async_update_proxy(p["id"], source_entity="switch.fan")
+    assert hidden_by(hass, "switch.plug") == HIDER.INTEGRATION
+
+
+async def test_hidden_source_followed_across_rename(hass):
+    """A source renamed in HA is still shown again when its proxy goes."""
+    store = await _setup(hass)
+    p = await store.async_create_proxy("Plug", "switch.plug", None, hide_source=True)
+    er.async_get(hass).async_update_entity(
+        "switch.plug", new_entity_id="switch.renamed_plug"
+    )
+    await hass.async_block_till_done()
+    await store.async_delete_proxy(p["id"])
+    assert hidden_by(hass, "switch.renamed_plug") is None
+
+
+async def test_hidden_sources_persisted(hass, hass_storage):
+    """The IDs hidden are saved with the store."""
+    store = await _setup(hass)
+    await store.async_create_proxy("Plug", "switch.plug", None, hide_source=True)
+    await store.async_save()
+    assert hass_storage[STORAGE_KEY]["data"]["hidden_sources"] == ["switch.plug"]
+
+
+async def test_old_store_seeds_hidden_sources(hass, hass_storage):
+    """A store saved before tracking treats integration-hidden sources as its own."""
+    ent_reg = er.async_get(hass)
+    for object_id in ("plug", "kettle"):
+        ent_reg.async_get_or_create(
+            "switch", "test", object_id, suggested_object_id=object_id
+        )
+    ent_reg.async_update_entity("switch.plug", hidden_by=HIDER.INTEGRATION)
+    ent_reg.async_update_entity("switch.kettle", hidden_by=HIDER.USER)
+    hass_storage[STORAGE_KEY] = {
+        "version": STORAGE_VERSION,
+        "key": STORAGE_KEY,
+        "data": {
+            "devices": {},
+            "proxies": {
+                "a": {"id": "a", "source_entity": "switch.plug"},
+                "b": {"id": "b", "source_entity": "switch.kettle"},
+            },
+        },
+    }
+    store = MagnoliaProxyStore(hass)
+    await store.async_load()
+    assert store._hidden_sources == {"switch.plug"}
