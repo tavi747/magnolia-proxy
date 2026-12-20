@@ -200,8 +200,10 @@ legend{padding:0}
 .dev mark,.rname mark{background:var(--mp-soft2);color:inherit;border-radius:3px}
 .rfoot{padding:10px calc(16px + var(--sr)) calc(12px + var(--sb)) calc(16px + var(--sl));border-top:1px solid var(--line);background:var(--bg)}
 .rfoot{display:flex;gap:8px}
-.rfoot .btn{flex:1;min-height:48px}
+.rfoot .grow{flex:1}
 .rfoot .iconbtn{flex:none;width:48px;height:48px;border-radius:12px;border:1px solid var(--line)}
+.rfoot .iconbtn.tonal{background:var(--mp-soft2);border-color:transparent;color:var(--accent)}
+.rfoot .iconbtn.tonal:hover{filter:brightness(1.12)}
 .rfoot .iconbtn:disabled{opacity:.4}
 .hl{margin:0;padding:0 0 0 18px;font-size:14px;overflow-wrap:anywhere}
 .hl li{margin:0 0 4px}
@@ -359,7 +361,10 @@ button.chip{border:0;min-height:36px}
 #wrap[data-wide="1"] .screen{min-height:0;position:relative;inset:auto;overflow:hidden;transform:none!important;visibility:visible!important;box-shadow:none!important}
 #wrap[data-wide="1"] #railScreen{border-right:1px solid var(--line);background:var(--bg)}
 /* Collapsible rail (wide only); the choice is remembered per browser. */
-.railbtn{margin-left:auto;color:var(--text2)}
+.brand .setbtn{margin:0 -8px 0 auto;color:var(--text2)}
+#wrap[data-wide="1"] .brand .setbtn{margin-right:0}
+.brand .railbtn{margin-left:0}
+.railbtn{color:var(--text2)}
 .railopen{display:none;margin:0 4px 0 -8px;color:var(--text2)}
 #wrap[data-wide="0"] .railbtn{display:none}
 #wrap[data-wide="1"] .stage{transition:grid-template-columns .25s var(--ease)}
@@ -396,6 +401,7 @@ const PANEL_HTML = `
           <button class="iconbtn" id="menuBtn" data-act="menu" aria-label="Open sidebar" hidden><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
           <div class="mark"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 7h10M7 12h10M7 17h6"/><circle cx="18" cy="17" r="1.6"/></svg></div>
           <h1>Magnolia Proxy<small>Virtual devices &amp; proxies</small></h1>
+          <button class="iconbtn setbtn" data-act="set-open" aria-label="Settings" title="Settings"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button>
           <button class="iconbtn railbtn" data-act="rail-toggle" aria-label="Collapse device list" title="Collapse device list ([)" aria-expanded="true" aria-controls="railScreen"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M15.5 10l-2 2 2 2"/></svg></button>
         </div>
         <div class="search">
@@ -406,11 +412,12 @@ const PANEL_HTML = `
         </div>
       </div>
       <div class="scroll" id="rscroll"><div id="railList"></div></div>
-      <div class="rfoot"><button class="btn tonal" data-act="new-device">
-        <svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New device</button>
+      <div class="rfoot">
+        <button class="iconbtn tonal" data-act="new-device" aria-label="New device" title="New device"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="13" height="16" rx="2.5"/><path d="M7 8h5M7 12h3M19 14v7M15.5 17.5h7"/></svg></button>
+        <button class="iconbtn tonal" data-act="new-proxy" aria-label="New proxy" title="New proxy"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h13M4 11h13M4 16h7M18 14v7M14.5 17.5h7"/></svg></button>
+        <span class="grow" aria-hidden="true"></span>
         <button class="iconbtn" id="hideAllBtn" data-act="hide-open" aria-label="Hide all source entities" title="Hide all source entities"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4 9.5 6a13 13 0 0 1-2.6 3.4M6.6 7.6C4.5 9 3 11 2.5 12c1 2 4.5 6 9.5 6 1.6 0 3-.4 4.3-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg></button>
-        <button class="iconbtn" data-act="bk-open" aria-label="Backup and restore" title="Backup &amp; restore"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v4H4zM5 11v8h14v-8M10 15h4"/></svg></button>
-        <button class="iconbtn" data-act="set-open" aria-label="Settings" title="Settings"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></button></div>
+        <button class="iconbtn" data-act="bk-open" aria-label="Backup and restore" title="Backup &amp; restore"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16v4H4zM5 11v8h14v-8M10 15h4"/></svg></button></div>
     </section>
     <section class="screen" id="detailScreen" aria-label="Device detail">
       <header class="dhead" id="dhead"></header>
@@ -599,6 +606,7 @@ function keepFocus(fn){
 function render(){
   keepFocus(() => { renderRail(); renderDetail(); renderSheet(); applyScreen(); });
   const hb = $("#hideAllBtn"); if (hb) hb.disabled = !S.data || S.busy || !unhiddenSources().length;
+  const np = $('[data-act="new-proxy"]'); if (np) np.disabled = !S.data || !!S.loadErr;
   $("#app").dataset.busy = S.busy ? "1" : "0";
 }
 
@@ -1640,6 +1648,14 @@ function goBack(){
   S.screen = "list"; render();
   setTimeout(() => { const b = root.querySelector('.dev[aria-current="true"]'); b && b.focus({preventScroll:true}); }, 340);
 }
+// New proxy from the device list: in the device open beside the list on a
+// wide panel, otherwise (phone, no device open) in Unassigned.
+function newProxy(){
+  const target = isWide() && S.data && (S.sel === "unassigned" || S.data.devices.some(d => d.id === S.sel)) ? S.sel : "unassigned";
+  S.sel = target; S.error = null;
+  if (!isWide()) S.screen = "detail";
+  openComp();
+}
 function openComp(){
   S.comp = { open:true, name:"", nameTouched:false, source:"", srcText:"", takeover:false, eid:"", eidTouched:false, pid:"", pidTouched:false, ren:"", renTouched:false, mode:"zero", hist:"", histItems:null, histUnit:null, histLoading:false, histErr:null, hide:true };
   S.expanded = null; render();
@@ -1823,6 +1839,7 @@ const ACT = {
   },
   "sheet-close": closeSheet,
   "comp-open": openComp,
+  "new-proxy": newProxy,
   "attach-open": () => openSheet({ type:"attach", id:S.sel, q:"", picked:[] }),
   "do-attach": () => moveProxies(S.sheet.picked, S.sheet.id),
   "move-open": el => openSheet({ type:"move", id:el.dataset.id, dest:"" }),
