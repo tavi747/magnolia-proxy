@@ -222,6 +222,11 @@ The format applies to the suggested IDs when you add a proxy or proxy an existin
 
 ## Supported entity types
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/phone-dark.png">
+  <img src="docs/phone-light.png" alt="Alerts, automations and the map use the notify and tracker proxies of the My Phone virtual device, which stay the same when the source changes from the old phone to the new one. Works with phone app notify actions, notify entities, GPS and Wi-Fi trackers.">
+</picture>
+
 | Proxy type | What it does |
 |---|---|
 | `switch`, `light`, `fan`, `cover`, `lock`, `siren`, `valve` | Shows the source's state, and sends your commands to it. |
