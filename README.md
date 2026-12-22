@@ -4,6 +4,11 @@ A Home Assistant custom integration that puts a **stand-in entity** (a *proxy*) 
 
 Each proxy mirrors one real entity (its *source*): it shows the source's state, and commands you send to the proxy go to the source. Proxies are grouped into **virtual devices**, which show up in **Settings → Devices & services** like any other device. Everything is managed from the **Magnolia Proxy** page in the sidebar.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
+  <img src="docs/overview-light.png" alt="Dashboards, automations and energy use the Desk Plug virtual device, which stays the same when the old Shelly plug behind it is replaced by a TP-Link. Door, window, temperature and presence sensors work too.">
+</picture>
+
 <img src="docs/screenshots/panel.png" alt="The Magnolia Proxy page: the virtual devices on the left, the Desk Plug's three proxies on the right">
 
 ## Why use it?
@@ -216,6 +221,11 @@ The format applies to the suggested IDs when you add a proxy or proxy an existin
 **Rename all proxies** (under the format, once it is saved) gives every existing proxy the ID the format gives it. It first lists each rename (old ID → new ID) and changes nothing until you confirm. Home Assistant moves each proxy's history to its new ID; dashboards, automations and scripts that use the old IDs need updating. Proxies already on their format ID are left out.
 
 ## Supported entity types
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/phone-dark.png">
+  <img src="docs/phone-light.png" alt="Alerts, automations and the map use the notify and tracker proxies of the My Phone virtual device, which stay the same when the source changes from the old phone to the new one. Works with phone app notify actions, notify entities, GPS and Wi-Fi trackers.">
+</picture>
 
 | Proxy type | What it does |
 |---|---|
