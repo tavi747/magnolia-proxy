@@ -4,6 +4,11 @@ A Home Assistant custom integration that puts a **stand-in entity** (a *proxy*) 
 
 Each proxy mirrors one real entity (its *source*): it shows the source's state, and commands you send to the proxy go to the source. Proxies are grouped into **virtual devices**, which show up in **Settings → Devices & services** like any other device. Everything is managed from the **Magnolia Proxy** page in the sidebar.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
+  <img src="docs/overview-light.png" alt="Dashboards, automations and energy use the Desk Plug virtual device, which stays the same when the old Shelly plug behind it is replaced by a TP-Link. Door, window, temperature and presence sensors work too.">
+</picture>
+
 <img src="docs/screenshots/panel.png" alt="The Magnolia Proxy page: the virtual devices on the left, the Desk Plug's three proxies on the right">
 
 ## Why use it?
