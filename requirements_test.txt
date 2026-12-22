@@ -3,3 +3,5 @@
 # the frontend package must match that version's frontend requirement.
 pytest-homeassistant-custom-component==0.13.375
 home-assistant-frontend==20260930.5
+# habluetooth 10 dropped a function this version of the test package patches.
+habluetooth<10
