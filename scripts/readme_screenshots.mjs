@@ -116,6 +116,10 @@ const SHOTS = [
     await sheet(p, "move-proxy");
   }],
   ["delete-device", async () => { const p = await panel(); await device(p, "Desk Plug"); await act(p, "del-device"); await sheet(p, "delete-device"); }],
+  ["replace-source", async () => {
+    const p = await panel(); await device(p, "Bedroom Climate"); await act(p, "replace");
+    await check(p, "rp.source", "realdev0007"); await sheet(p, "replace-source");
+  }],
   ["replace", async () => {
     const p = await panel(1280, 900); await device(p, "Desk Plug"); await act(p, "replace");
     await check(p, "rp.target", "realdev0002"); await sheet(p, "replace-pick");
