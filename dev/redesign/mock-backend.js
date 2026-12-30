@@ -28,6 +28,11 @@ const seed = () => ({
   devices: {
     vdev_a1b2c3d4e5f6: { id: "vdev_a1b2c3d4e5f6", name: "Veioza Birou", model: "Virtual Device", area_id: "office" },
     vdev_0f9e8d7c6b5a: { id: "vdev_0f9e8d7c6b5a", name: "Desk Plug", model: "Shelly Plus 1PM" },
+    vdev_c1c2c3c4c5c6: { id: "vdev_c1c2c3c4c5c6", name: "Bedroom Climate", model: "Virtual Device", area_id: "living_room" },
+  },
+  calculations: {
+    calc_111111111111: { id: "calc_111111111111", name: "Average temperature", domain: "sensor", operation: "mean",
+      inputs: ["prx_c00000000005", "prx_c00000000006"], virtual_device_id: "vdev_c1c2c3c4c5c6", device_class: "temperature", unit: "°C" },
   },
   proxies: {
     prx_111111111111: { id: "prx_111111111111", name: "Desk Lamp", domain: "light",
@@ -45,6 +50,11 @@ const seed = () => ({
       source_entity: "binary_sensor.hallway_motion", virtual_device_id: null, area_id: "living_room" },
     prx_666666666666: { id: "prx_666666666666", name: "Garden Valve", domain: "valve",
       source_entity: "valve.garden", virtual_device_id: null },
+    // Two climate sensors on one device, for calculations.
+    ...Object.fromEntries([["Battery 1", "climate1_battery"], ["Battery 2", "climate2_battery"], ["Humidity 1", "climate1_humidity"],
+      ["Humidity 2", "climate2_humidity"], ["Temperature 1", "climate1_temperature"], ["Temperature 2", "climate2_temperature"]]
+      .map(([name, src], i) => ["prx_c0000000000" + (i + 1), { id: "prx_c0000000000" + (i + 1), name, domain: "sensor",
+        source_entity: "sensor." + src, virtual_device_id: "vdev_c1c2c3c4c5c6" }])),
   },
   sources: [
     ["light.livingroom_desk_lamp", "Living Room Desk Lamp", "on"],
@@ -75,6 +85,12 @@ const seed = () => ({
     ["sensor.pro4_power_1", "Pro 4PM Power 1", "0.0", "power", "W"],
     ["sensor.pro4_apparent_power", "Pro 4PM Apparent Power", "14.1", "apparent_power", "VA"],
     ["sensor.pro4_energy", "Pro 4PM Energy", "88.40", "energy", "kWh"],
+    ["sensor.climate1_battery", "Climate Sensor 1 Battery", "14.0", "battery", "%"],
+    ["sensor.climate2_battery", "Climate Sensor 2 Battery", "100.0", "battery", "%"],
+    ["sensor.climate1_humidity", "Climate Sensor 1 Humidity", "57.2", "humidity", "%"],
+    ["sensor.climate2_humidity", "Climate Sensor 2 Humidity", "53.0", "humidity", "%"],
+    ["sensor.climate1_temperature", "Climate Sensor 1 Temperature", "21.6", "temperature", "°C"],
+    ["sensor.climate2_temperature", "Climate Sensor 2 Temperature", "22.4", "temperature", "°C"],
   ].map(([entity_id, name, state, device_class = null, unit = null]) => ({
     entity_id, name, state, device_class, unit_of_measurement: unit,
     domain: entity_id.split(".")[0],
@@ -148,6 +164,8 @@ const REAL_DEVICES = [
   { id: "realdev0003", name: "Smart Plug", manufacturer: "TP-Link", model: "P110", area: "Living Room", prefix: "plug_" },
   { id: "realdev0004", name: "Desk Meter", manufacturer: "Sonoff", model: "POWR3", area: "Office", prefix: "desk_" },
   { id: "realdev0005", name: "Mains Monitor", manufacturer: "Shelly", model: "EM", area: "", prefix: "mains_" },
+  { id: "realdev0007", name: "Climate Sensor 1", manufacturer: "Aqara", model: "T1", area: "Living Room", prefix: "climate1_" },
+  { id: "realdev0008", name: "Climate Sensor 2", manufacturer: "Aqara", model: "T1", area: "Living Room", prefix: "climate2_" },
   { id: "realdev0006", name: "Kitchen Light", manufacturer: "Signify", model: "Hue", area: "Kitchen", prefix: "kitchen_" },
 ];
 const deviceSources = (d) => db.sources.filter((s) => s.entity_id.split(".")[1].startsWith(d.prefix));
@@ -180,8 +198,26 @@ function proxyView(p, devName) {
   return { ...rest,
     entity_id: entity_id_override || `${p.domain}.${slug(p.name)}${devName ? "_" + slug(devName) : ""}`,
     live_state: live, unit_of_measurement: src?.unit_of_measurement ?? null,
-    is_energy: proxyIsEnergy(p), unit: proxyUnit(p) };
+    is_energy: proxyIsEnergy(p), unit: proxyUnit(p), calc_kind: calcKind(p) };
 }
+// Mirrors calculations.kind_key: device class, plus the unit where units can't be converted.
+function calcKind(p) {
+  const src = sourceOf(p.source_entity), dc = src?.device_class;
+  if (p.domain !== "sensor" || !dc) return null;
+  return ["temperature", "energy", "power", "voltage"].includes(dc) ? dc : `${dc}|${src.unit_of_measurement || ""}`;
+}
+// Mirrors calculations.calculate; the mock's units within a kind are the same.
+function calcView(c) {
+  const devName = (x) => db.devices[x.virtual_device_id]?.name || null;
+  const vals = c.inputs.map((id) => db.proxies[id]).filter(Boolean).map((p) => parseFloat(proxyView(p, devName(p)).live_state)).filter(Number.isFinite);
+  const sum = vals.reduce((a, b) => a + b, 0);
+  const { entity_id_override, ...rest } = c;
+  return { ...rest, entity_id: entity_id_override || `sensor.${slug(c.name)}${devName(c) ? "_" + slug(devName(c)) : ""}`,
+    live_state: vals.length ? String(+(c.operation === "mean" ? sum / vals.length : sum).toFixed(3)) : "unavailable",
+    unit_of_measurement: c.unit, is_energy: c.device_class === "energy", calc_kind: c.calc_kind || (["temperature", "energy", "power", "voltage"].includes(c.device_class) ? c.device_class : `${c.device_class}|${c.unit || ""}`) };
+}
+const dropInput = (id) => { for (const c of Object.values(db.calculations)) c.inputs = c.inputs.filter((i) => i !== id); };
+const calcsOf = (devId) => Object.values(db.calculations).filter((c) => (c.virtual_device_id || null) === devId).map(calcView);
 
 function stateResponse() {
   return {
@@ -193,8 +229,9 @@ function stateResponse() {
       const proxies = Object.values(db.proxies).filter((p) => p.virtual_device_id === d.id)
         .sort((a, b) => (rank[a.id] ?? n) - (rank[b.id] ?? n)).map((p) => proxyView(p, d.name));
       return { ...d, area_id: d.area_id || null, area: areaName(d.area_id), added_to_ha: true, config_entry_id: "entry_" + d.id,
-        main_proxy_id: proxies[0]?.id || null, proxies };
+        main_proxy_id: proxies[0]?.id || null, proxies, calculations: calcsOf(d.id) };
     }),
+    unassigned_calculations: calcsOf(null),
     areas: AREAS,
     floors: FLOORS,
     settings: SETTINGS,
@@ -209,6 +246,26 @@ async function callApi(method, path, body) {
   if (failNext && method !== "GET") { failNext = false; MagnoliaMock.onFailChange && MagnoliaMock.onFailChange(false); throw err(500, "Simulated server error"); }
   let m;
   if (method === "GET" && path === "magnolia_proxy/state") return stateResponse();
+  if (method === "POST" && path === "magnolia_proxy/calculations") {
+    // Mirrors storage.async_create_calculation.
+    const ps = (body.inputs || []).map((id) => db.proxies[id]);
+    if (!db.devices[body.virtual_device_id]) throw err(400, "Unknown virtual_device_id");
+    if (!(body.name || "").trim()) throw err(400, "A name is required");
+    if (!["sum", "mean"].includes(body.operation)) throw err(400, "operation must be one of: sum, mean");
+    if (ps.length < 2 || ps.some((p) => !p)) throw err(400, "Choose at least 2 entities");
+    if (!calcKind(ps[0]) || ps.some((p) => calcKind(p) !== calcKind(ps[0]))) throw err(400, "All entities must be of the same kind");
+    const id = rid("calc_");
+    db.calculations[id] = { id, name: body.name.trim(), domain: "sensor", operation: body.operation, inputs: [...body.inputs], virtual_device_id: body.virtual_device_id,
+      device_class: sourceOf(ps[0].source_entity).device_class, unit: proxyUnit(ps[0]), ...(body.entity_id ? { entity_id_override: body.entity_id } : {}) };
+    return { calculation: db.calculations[id] };
+  }
+  if ((m = path.match(/^magnolia_proxy\/calculations\/([^?]+)$/))) {
+    const c = db.calculations[m[1]]; if (!c) throw err(404, "Calculation not found");
+    if (method === "DELETE") { delete db.calculations[m[1]]; return { deleted: true }; }
+    c.entity_id_override = body.entity_id || calcView(c).entity_id;
+    for (const k of ["name", "operation", "inputs"]) if (k in body) c[k] = body[k];
+    return { calculation: c };
+  }
   if (path === "magnolia_proxy/reset_entity_ids") {
     // Rough mirror of storage.plan_entity_id_reset: entity and device parts only.
     const all = Object.values(db.proxies), cur = (p) => proxyView(p, db.devices[p.virtual_device_id]?.name).entity_id;
@@ -292,9 +349,14 @@ async function callApi(method, path, body) {
       // ?keep_proxies=1 unassigns the device's proxies, keeping their entity IDs (mirrors storage.py).
       const keep = ["1", "true", "yes"].includes((new URLSearchParams(m[2] || "").get("keep_proxies") || "").toLowerCase());
       const devName = db.devices[m[1]].name;
+      for (const c of Object.values(db.calculations)) {
+        if (c.virtual_device_id !== m[1]) continue;
+        if (!keep) { delete db.calculations[c.id]; continue; }
+        c.entity_id_override = calcView(c).entity_id; c.virtual_device_id = null;
+      }
       for (const [k, p] of Object.entries(db.proxies)) {
         if (p.virtual_device_id !== m[1]) continue;
-        if (!keep) { delete db.proxies[k]; continue; }
+        if (!keep) { delete db.proxies[k]; dropInput(k); continue; }
         if (!p.entity_id_override) p.entity_id_override = proxyView(p, devName).entity_id;
         p.virtual_device_id = null;
       }
@@ -378,7 +440,7 @@ async function callApi(method, path, body) {
       const src = sourceOf(p.source_entity);
       const freed = proxyView(p, db.devices[p.virtual_device_id]?.name).entity_id;
       if (rename && (!src || !src.renamable)) throw err(400, `${p.source_entity} cannot be renamed: it has no unique ID, so it is not in the entity registry`);
-      delete db.proxies[m[1]];
+      delete db.proxies[m[1]]; dropInput(m[1]);
       // Show the source again once no proxy mirrors it (mirrors storage.py).
       if (src && !Object.values(db.proxies).some((o) => o.source_entity === p.source_entity)) src.hidden = false;
       if (!rename) return { deleted: true, source_entity: p.source_entity };
@@ -505,6 +567,7 @@ async function callApi(method, path, body) {
     return { format: "magnolia_proxy.backup", version: 1, integration_version: "dev", created: new Date().toISOString(),
       devices: Object.values(db.devices).map((d) => ({ id: d.id, name: d.name, model: d.model, area_id: d.area_id || null, area: areaName(d.area_id) || null, proxy_order: d.proxy_order || [] })),
       proxies: Object.values(db.proxies).map((p) => ({ id: p.id, name: p.name, domain: p.domain, source_entity: p.source_entity, virtual_device_id: p.virtual_device_id || null, entity_id: proxyView(p, devName(p)).entity_id, icon: null })),
+      calculations: Object.values(db.calculations).map((c) => ({ ...c, entity_id: calcView(c).entity_id, icon: null })),
       energy: Object.fromEntries(Object.values(db.proxies).filter((p) => p.energy).map((p) => [p.id, { accumulated: p.energy.accumulated, unit: "kWh" }])) };
   }
   if (method === "POST" && path === "magnolia_proxy/import") {
@@ -514,13 +577,16 @@ async function callApi(method, path, body) {
     if (!["merge", "replace"].includes(mode)) throw err(400, "'mode' must be one of: merge, replace");
     const bd = Object.fromEntries((b.devices || []).map((d) => [d.id, d])), bp = Object.fromEntries((b.proxies || []).map((p) => [p.id, p]));
     const rep = mode === "replace", nm = (x) => ({ id: x.id, name: x.name });
-    const plan = { mode, devices: { add: [], update: [], remove: [], keep: [] }, proxies: { add: [], update: [], remove: [], keep: [] }, skipped: [], missing_sources: [], id_conflicts: [] };
+    const plan = { mode, devices: { add: [], update: [], remove: [], keep: [] }, proxies: { add: [], update: [], remove: [], keep: [] }, calculations: { add: [], update: [], remove: [], keep: [] }, skipped: [], missing_sources: [], id_conflicts: [] };
     for (const d of Object.values(bd)) plan.devices[!db.devices[d.id] ? "add" : rep ? "update" : "keep"].push(nm(d));
     for (const p of Object.values(bp)) {
       const k = !db.proxies[p.id] ? "add" : rep ? "update" : "keep"; plan.proxies[k].push(nm(p));
       if (k !== "keep" && !sourceOf(p.source_entity)) plan.missing_sources.push({ ...nm(p), source_entity: p.source_entity });
     }
+    const bc = Object.fromEntries((b.calculations || []).map((c) => [c.id, c]));
+    for (const c of Object.values(bc)) plan.calculations[!db.calculations[c.id] ? "add" : rep ? "update" : "keep"].push(nm(c));
     if (rep) {
+      plan.calculations.remove = Object.values(db.calculations).filter((c) => !bc[c.id]).map(nm);
       plan.devices.remove = Object.values(db.devices).filter((d) => !bd[d.id]).map(nm);
       plan.proxies.remove = Object.values(db.proxies).filter((p) => !bp[p.id]).map(nm);
     }
@@ -533,6 +599,8 @@ async function callApi(method, path, body) {
       db.proxies[p.id] = { ...(db.proxies[p.id] || {}), id: x.id, name: x.name, domain: x.domain, source_entity: x.source_entity, virtual_device_id: x.virtual_device_id,
         ...(x.entity_id ? { entity_id_override: x.entity_id } : {}), ...(e && !db.proxies[p.id] ? { energy: { baseline: null, accumulated: e.accumulated } } : {}) };
     }
+    plan.calculations.remove.forEach((c) => delete db.calculations[c.id]);
+    for (const c of [...plan.calculations.add, ...plan.calculations.update]) { const { entity_id, icon, ...x } = bc[c.id]; db.calculations[c.id] = { ...x, entity_id_override: entity_id }; }
     return { dry_run: false, ...plan, not_added_to_ha: [] };
   }
   throw err(404, `No mock for ${method} ${path}`);

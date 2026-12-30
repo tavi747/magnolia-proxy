@@ -41,6 +41,12 @@ from .const import (
     STORAGE_VERSION,
     SUPPORTED_DOMAINS,
 )
+from .calculations import (
+    ENERGY,
+    OPERATIONS,
+    check_inputs,
+    suggested_precision,
+)
 from .energy_history import async_get_energy_history
 from .naming import available_entity_id, clean_settings, format_object_id
 from .units import convert_unit, units_compatible
@@ -244,6 +250,8 @@ class MagnoliaProxyStore:
         )
         self._devices: dict[str, dict[str, Any]] = {}
         self._proxies: dict[str, dict[str, Any]] = {}
+        # Calculated entities; see calculations.py for what a record holds.
+        self._calculations: dict[str, dict[str, Any]] = {}
         self._settings: dict[str, Any] = clean_settings({}, {})
         # Source IDs Magnolia Proxy hid itself: the only ones it shows again.
         # Another integration's "hidden by integration" looks the same in the
@@ -261,6 +269,7 @@ class MagnoliaProxyStore:
         data = await self._store.async_load() or {}
         self._devices = dict(data.get("devices", {}))
         self._proxies = dict(data.get("proxies", {}))
+        self._calculations = dict(data.get("calculations", {}))
         try:
             self._settings = clean_settings({}, data.get("settings") or {})
         except ValueError:
@@ -283,6 +292,7 @@ class MagnoliaProxyStore:
         return {
             "devices": self._devices,
             "proxies": self._proxies,
+            "calculations": self._calculations,
             "settings": self._settings,
             "hidden_sources": sorted(self._hidden_sources),
         }
@@ -527,6 +537,38 @@ class MagnoliaProxyStore:
         vdev_id = entry.data.get(CONF_VIRTUAL_DEVICE_ID)
         return [p for p in self._proxies.values() if p.get("virtual_device_id") == vdev_id]
 
+    def calculations_for_entry(
+        self, entry: config_entries.ConfigEntry
+    ) -> list[dict[str, Any]]:
+        """Return calculations hosted by a config entry, like proxies_for_entry."""
+        if entry.data.get(CONF_ENTRY_TYPE, ENTRY_TYPE_HUB) == ENTRY_TYPE_HUB:
+            return self.list_calculations(None)
+        return self.list_calculations(entry.data.get(CONF_VIRTUAL_DEVICE_ID))
+
+    def list_calculations(self, virtual_device_id: str | None) -> list[dict[str, Any]]:
+        """Return a virtual device's calculations, or the unassigned ones for None."""
+        return [
+            c
+            for c in self._calculations.values()
+            if (c.get("virtual_device_id") or None) == virtual_device_id
+        ]
+
+    def get_calculation(self, calculation_id: str) -> dict[str, Any] | None:
+        """Return a calculation by ID."""
+        return self._calculations.get(calculation_id)
+
+    def raw_calculations(self) -> dict[str, dict[str, Any]]:
+        """Return the stored calculation records (backup and restore)."""
+        return self._calculations
+
+    def _entity_record(self, record_id: str) -> dict[str, Any] | None:
+        """Return the proxy or calculation with this ID.
+
+        Both have an ID, name, domain and virtual device, so entity IDs and
+        moves work the same for them.
+        """
+        return self._proxies.get(record_id) or self._calculations.get(record_id)
+
     def list_unassigned_proxies(self) -> list[dict[str, Any]]:
         """Return proxies not attached to any virtual device."""
         return [p for p in self._proxies.values() if not p.get("virtual_device_id")]
@@ -659,11 +701,18 @@ class MagnoliaProxyStore:
             for pid, proxy in self._proxies.items()
             if proxy.get("virtual_device_id") == dev_id
         ]
+        own_calculations = [c["id"] for c in self.list_calculations(dev_id)]
+        for cid in own_calculations:
+            if keep_proxies:
+                self._calculations[cid]["virtual_device_id"] = None
+            else:
+                del self._calculations[cid]
         freed_sources: set[str] = set()
         for pid in own:
             if keep_proxies:
                 self._proxies[pid]["virtual_device_id"] = None
             else:
+                self._drop_calculation_input(pid)
                 freed_sources.add(self._proxies.pop(pid)["source_entity"])
                 self.energy.remove(pid)
         await self.async_save()
@@ -677,8 +726,10 @@ class MagnoliaProxyStore:
             await self.hass.config_entries.async_unload(entry.entry_id)
             if hub is not None:
                 ent_reg = er.async_get(self.hass)
-                for pid in own:
-                    proxy = self._proxies[pid]
+                for pid in own + own_calculations:
+                    proxy = self._entity_record(pid)
+                    if proxy is None:
+                        continue
                     entity_id = ent_reg.async_get_entity_id(
                         proxy["domain"], DOMAIN, f"{pid}_{proxy['domain']}"
                     )
@@ -688,7 +739,7 @@ class MagnoliaProxyStore:
                         )
         if entry is not None:
             await self.hass.config_entries.async_remove(entry.entry_id)
-        if keep_proxies and own and hub is not None:
+        if keep_proxies and (own or own_calculations) and hub is not None:
             await self.hass.config_entries.async_reload(hub.entry_id)
 
         # Drop the pending "Discovered" prompt if the device was never added.
@@ -1125,7 +1176,10 @@ class MagnoliaProxyStore:
         ent_reg = er.async_get(self.hass)
         changes: list[dict[str, Any]] = []
         planned: set[str] = set()
-        for proxy in sorted(self._proxies.values(), key=lambda p: p["name"].lower()):
+        for proxy in sorted(
+            [*self._proxies.values(), *self._calculations.values()],
+            key=lambda p: p["name"].lower(),
+        ):
             current = self.proxy_entity_id(proxy)
             reg_entry = ent_reg.async_get(current) if current else None
             if reg_entry is None:
@@ -1144,12 +1198,19 @@ class MagnoliaProxyStore:
         """Rename every proxy to its default entity ID; returns the renames made."""
         done: list[dict[str, Any]] = []
         for change in self.plan_entity_id_reset():
-            proxy = self._proxies.get(change["id"])
+            proxy = self._entity_record(change["id"])
             # An earlier rename can free or take an ID: check again.
             if proxy is None or self.proxy_entity_id(proxy) != change["old"]:
                 continue
             try:
-                await self.async_update_proxy(change["id"], entity_id=change["new"])
+                if change["id"] in self._calculations:
+                    await self.async_update_calculation(
+                        change["id"], entity_id=change["new"]
+                    )
+                else:
+                    await self.async_update_proxy(
+                        change["id"], entity_id=change["new"]
+                    )
             except ValueError:
                 continue
             done.append(change)
@@ -1161,7 +1222,7 @@ class MagnoliaProxyStore:
         name previews an unsaved proxy name. An ID another entity uses gets a
         _2, _3, ... suffix; the proxy's own current ID counts as free.
         """
-        proxy = self._proxies.get(proxy_id)
+        proxy = self._entity_record(proxy_id)
         if not proxy:
             raise ValueError("Unknown proxy_id")
         ent_reg = er.async_get(self.hass)
@@ -1194,8 +1255,10 @@ class MagnoliaProxyStore:
         # A name that is just an entity ID, written as one (e.g. "pz_shl_07"
         # for switch.pz_shl_07), says nothing: leave the Entity part out.
         # A real name like "Kettle" for switch.kettle stays.
-        id_like = {proxy["source_entity"].split(".", 1)[-1]}
-        id_like.add(next(iter(id_like)).removesuffix(SOURCE_SUFFIX))
+        id_like: set[str] = set()
+        if source_entity := proxy.get("source_entity"):  # a calculation has none
+            id_like.add(source_entity.split(".", 1)[-1])
+            id_like.add(source_entity.split(".", 1)[-1].removesuffix(SOURCE_SUFFIX))
         if reg_entry is not None:
             id_like.add(reg_entry.entity_id.split(".", 1)[1])
         clean = name.strip()
@@ -1259,7 +1322,10 @@ class MagnoliaProxyStore:
             floor = fr.async_get(self.hass).async_get_floor(area.floor_id)
             floor_name = floor.name if floor is not None else None
         parent_name = None
-        source = er.async_get(self.hass).async_get(proxy["source_entity"])
+        source_entity = proxy.get("source_entity")
+        source = (
+            er.async_get(self.hass).async_get(source_entity) if source_entity else None
+        )
         if source is not None and source.device_id:
             source_device = dev_reg.async_get(source.device_id)
             if source_device is not None:
@@ -1280,9 +1346,10 @@ class MagnoliaProxyStore:
         total stay; only the Home Assistant device it belongs to changes. The
         entry it leaves is reloaded first so the entity is released, then the
         registry entry is pointed at the new entry and device, then the new
-        entry is reloaded to pick it up.
+        entry is reloaded to pick it up. Restoring a backup moves calculations
+        this way too.
         """
-        proxy = self._proxies.get(proxy_id)
+        proxy = self._entity_record(proxy_id)
         if not proxy:
             raise ValueError("Unknown proxy_id")
         virtual_device_id = virtual_device_id or None
@@ -1412,6 +1479,7 @@ class MagnoliaProxyStore:
             ):
                 raise ValueError(f"{new_source_id} is already in use")
 
+        self._drop_calculation_input(proxy_id)
         del self._proxies[proxy_id]
         self.energy.remove(proxy_id)
         await self.async_save()
@@ -1442,6 +1510,148 @@ class MagnoliaProxyStore:
 
         self._unhide_unused_source(source_entity)
         return {"deleted": True, "source_entity": source_entity}
+
+    # ------------------------------------------------------------ calculations
+
+    def _drop_calculation_input(self, proxy_id: str) -> None:
+        """Take a proxy that is about to be deleted out of the calculations.
+
+        An energy calculation keeps the counter's last total, so what it has
+        counted so far doesn't disappear from the result.
+        """
+        for calculation in self._calculations.values():
+            if proxy_id not in calculation["inputs"]:
+                continue
+            total = self.energy.get(proxy_id)
+            if calculation["device_class"] == ENERGY and total is not None:
+                calculation.setdefault("frozen", {})[proxy_id] = {
+                    "accumulated": total.get("accumulated"),
+                    "unit": total.get("unit"),
+                }
+            else:
+                calculation["inputs"] = [
+                    pid for pid in calculation["inputs"] if pid != proxy_id
+                ]
+
+    async def async_create_calculation(
+        self,
+        name: str,
+        operation: str,
+        inputs: list[str],
+        virtual_device_id: str | None,
+        entity_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Add a sensor with the sum or mean of a device's proxies (by ID)."""
+        if not virtual_device_id or virtual_device_id not in self._devices:
+            raise ValueError("Unknown virtual_device_id")
+        clean_name = name.strip()
+        if not clean_name:
+            raise ValueError("A name is required")
+        if operation not in OPERATIONS:
+            raise ValueError(f"operation must be one of: {', '.join(OPERATIONS)}")
+        ids, device_class, unit = check_inputs(self, inputs, virtual_device_id)
+        desired_id = (entity_id or "").strip().lower() or None
+        if desired_id is not None:
+            self._validate_entity_ids("", "sensor", desired_id, None, None)
+
+        calculation_id = f"calc_{uuid4().hex[:12]}"
+        record: dict[str, Any] = {
+            "id": calculation_id,
+            "name": clean_name,
+            "domain": "sensor",
+            "operation": operation,
+            "inputs": ids,
+            "virtual_device_id": virtual_device_id,
+            "device_class": device_class,
+            "unit": unit,
+            "precision": suggested_precision(self, ids, operation),
+        }
+        if desired_id is None:
+            desired_id = self._format_entity_id(record, clean_name)
+        self._calculations[calculation_id] = record
+        await self.async_save()
+
+        entry = self.find_host_entry(virtual_device_id)
+        er.async_get(self.hass).async_get_or_create(
+            "sensor",
+            DOMAIN,
+            f"{calculation_id}_sensor",
+            suggested_object_id=desired_id.split(".", 1)[1],
+            **({"config_entry": entry} if entry is not None else {}),
+        )
+        if entry is not None:
+            await self.hass.config_entries.async_reload(entry.entry_id)
+        return record
+
+    async def async_update_calculation(
+        self,
+        calculation_id: str,
+        *,
+        name: str | None = None,
+        operation: str | None = None,
+        inputs: list[str] | None = None,
+        entity_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Change a calculation; everything is checked before anything changes."""
+        record = self._calculations.get(calculation_id)
+        if record is None:
+            raise ValueError("Unknown calculation")
+        updates: dict[str, Any] = {}
+        if name is not None:
+            if not name.strip():
+                raise ValueError("A name is required")
+            updates["name"] = name.strip()
+        if operation is not None:
+            if operation not in OPERATIONS:
+                raise ValueError(f"operation must be one of: {', '.join(OPERATIONS)}")
+            updates["operation"] = operation
+        if inputs is not None and inputs != record["inputs"]:
+            updates["inputs"] = check_inputs(
+                self, inputs, record.get("virtual_device_id"), record
+            )[0]
+        updates = {k: v for k, v in updates.items() if v != record[k]}
+        if updates.keys() & {"operation", "inputs"}:
+            if record["device_class"] == ENERGY:
+                raise ValueError(
+                    "An energy calculation can't be changed: its total would jump "
+                    "and be recorded as consumption. Add a new one instead"
+                )
+            updates["precision"] = suggested_precision(
+                self,
+                updates.get("inputs", record["inputs"]),
+                updates.get("operation", record["operation"]),
+            )
+        new_entity_id = entity_id.strip().lower() if entity_id is not None else None
+        if new_entity_id is not None:
+            current_id = self.proxy_entity_id(record)
+            if current_id is None:
+                raise ValueError("This calculation has no entity ID yet")
+            if new_entity_id == current_id:
+                new_entity_id = None
+            else:
+                self._validate_entity_ids("", "sensor", new_entity_id, None, None)
+
+        if updates:
+            record.update(updates)
+            await self.async_save()
+            entry = self.find_host_entry(record.get("virtual_device_id"))
+            if entry is not None:
+                await self.hass.config_entries.async_reload(entry.entry_id)
+        if new_entity_id is not None:
+            await self._async_rename_proxy_entity(record, new_entity_id)
+        return record
+
+    async def async_delete_calculation(self, calculation_id: str) -> bool:
+        """Delete a calculation and its entity; its inputs are not touched."""
+        record = self._calculations.pop(calculation_id, None)
+        if record is None:
+            return False
+        await self.async_save()
+        entity_id = self.proxy_entity_id(record)
+        if entity_id is not None:
+            # Home Assistant removes the entity along with its registry entry.
+            er.async_get(self.hass).async_remove(entity_id)
+        return True
 
     def ensure_device_in_registry(
         self, entry: config_entries.ConfigEntry, dev_id: str

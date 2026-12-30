@@ -457,6 +457,7 @@ const P = {
   valve:'<path d="M3 9v6M21 9v6M3 12h6M15 12h6M9 9l6 6V9l-6 6zM12 12V6M9 6h6"/>',
   notify:'<path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0"/>',
   device_tracker:'<path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/>',
+  calc:'<path d="M17 5H7l6 7-6 7h10"/>',
   energy:'<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
   rail:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M13.5 10l2 2-2 2"/>',
   chev:'<path d="M9 6l6 6-6 6"/>', up:'<path d="M6 15l6-6 6 6"/>', down:'<path d="M6 9l6 6 6-6"/>', back:'<path d="M15 6l-6 6 6 6"/>', plus:'<path d="M12 5v14M5 12h14"/>',
@@ -492,6 +493,7 @@ const S = {
   data:null, loading:true, loadErr:null, sel:null, screen:"list", expanded:null, q:"", error:null, busy:false,
   edit:{}, fresh:null,
   comp:{open:false,name:"",nameTouched:false,source:"",srcText:"",takeover:false,eid:"",eidTouched:false,pid:"",pidTouched:false,ren:"",renTouched:false,mode:"zero",hist:"",histItems:null,histUnit:null,histLoading:false,histErr:null},
+  calc:{ open:false },
   sheet:null, fail:false, sig:"", simOpen:false,
   folded:loadFolded(), view:loadView(), rail:loadRail(), areasFolded:loadAreasFolded(),
 };
@@ -499,7 +501,7 @@ function saveFolded(){ try { localStorage.setItem(FOLD_KEY, JSON.stringify([...S
 const srcMap = () => { const m = {}; (S.data?.source_entities||[]).forEach(s => m[s.entity_id]=s); return m; };
 function group(){
   if (!S.data || !S.sel) return null;
-  if (S.sel === "unassigned") return { id:"unassigned", name:"Unassigned", model:"Proxies without a device", proxies:S.data.unassigned_proxies, un:true };
+  if (S.sel === "unassigned") return { id:"unassigned", name:"Unassigned", model:"Proxies without a device", proxies:S.data.unassigned_proxies, calculations:S.data.unassigned_calculations || [], un:true };
   return S.data.devices.find(d => d.id === S.sel) || null;
 }
 // Source entity ID → the real (non-Magnolia) device it belongs to.
@@ -555,6 +557,7 @@ function unhiddenSources(){
   return [...new Set(allProxies().map(p => p.source_entity))].filter(e => m[e] && m[e].renamable && !m[e].hidden).sort();
 }
 function allProxies(){ return S.data ? [...S.data.devices.flatMap(d=>d.proxies), ...S.data.unassigned_proxies] : []; }
+function allCalcs(){ return S.data ? [...S.data.devices.flatMap(d => d.calculations || []), ...(S.data.unassigned_calculations || [])] : []; }
 function findProxy(id){ return allProxies().find(p => p.id === id); }
 function status(proxies){
   if (!proxies.length) return "empty";
@@ -569,7 +572,7 @@ function liveText(p){
   return st;
 }
 const liveSt = p => p.domain==="notify" && p.live_state!=="unavailable" ? "idle" : p.domain==="sensor" ? (["unavailable","unknown"].includes(p.live_state)?p.live_state:"num") : p.live_state;
-function matches(p, q){ q=q.toLowerCase(); return p.name.toLowerCase().includes(q) || p.entity_id.toLowerCase().includes(q) || p.source_entity.toLowerCase().includes(q); }
+function matches(p, q){ q=q.toLowerCase(); return p.name.toLowerCase().includes(q) || (p.entity_id||"").toLowerCase().includes(q) || (p.source_entity||"").toLowerCase().includes(q); }
 function hl(text, q){
   if (!q) return esc(text);
   const i = text.toLowerCase().indexOf(q.toLowerCase());
@@ -627,9 +630,9 @@ function renderRail(){
   if (S.loading) { el.innerHTML = `<div style="padding:16px 14px">${'<div class="skel"></div>'.repeat(3)}</div>`; return; }
   if (S.loadErr) { el.innerHTML = `<div class="none">Could not load devices.<br>${esc(S.loadErr)}<br><br><button class="btn" data-act="retry">Retry</button></div>`; return; }
   const q = S.q.trim();
-  const devs = S.data.devices.filter(d => !q || d.name.toLowerCase().includes(q.toLowerCase()) || (d.model||"").toLowerCase().includes(q.toLowerCase()) || (d.area||"").toLowerCase().includes(q.toLowerCase()) || d.proxies.some(p => matches(p,q)));
+  const devs = S.data.devices.filter(d => !q || d.name.toLowerCase().includes(q.toLowerCase()) || (d.model||"").toLowerCase().includes(q.toLowerCase()) || (d.area||"").toLowerCase().includes(q.toLowerCase()) || [...d.proxies, ...(d.calculations || [])].some(p => matches(p,q)));
   const un = S.data.unassigned_proxies;
-  const showUn = !q || un.some(p => matches(p,q)) || "unassigned".includes(q.toLowerCase());
+  const showUn = !q || [...un, ...(S.data.unassigned_calculations || [])].some(p => matches(p,q)) || "unassigned".includes(q.toLowerCase());
   const item = (id, name, sub, n, st, extra="") => `<li><button class="dev" data-act="select" data-id="${esc(id)}" data-drop="${esc(id)}" ${S.sel===id?'aria-current="true"':""}>
       <span class="dot st-${st}" role="img" aria-label="${esc(statusLabel(st))}"></span>
       <span class="dtxt"><span class="dname">${hl(name,q)}</span><span class="dsub">${esc(sub)}${extra}</span></span>
@@ -648,7 +651,7 @@ function renderRail(){
         (cur ? `<span class="sel">${esc(cur.name)}</span>` : "") + `</button></h3>` : "";
       if (!open) return head;
       return head + `<ul class="devlist" id="${lid}" role="list" aria-label="${titled ? esc(a || "No area") : "Virtual devices"}">` + ds.map(d => {
-        const m = q ? d.proxies.filter(p => matches(p,q)).length : 0;
+        const m = q ? [...d.proxies, ...(d.calculations || [])].filter(p => matches(p,q)).length : 0;
         return item(d.id, d.name, d.model || "Virtual Device", d.proxies.length, status(d.proxies), m ? " · "+m+" match"+(m>1?"es":"") : "");
       }).join("") + `</ul>`;
     }).join("");
@@ -701,12 +704,14 @@ function renderDetail(){
   else if (manual) h += `<ul class="rows" role="list" aria-label="Proxies in order">${list.map(p => rowHtml(p, { g, reorder:!q })).join("")}</ul>`;
   else h += bySrcDevice(list).map((sg, i) => srcGroupHtml(g, sg, i, q)).join("");
   const nUn = S.data.unassigned_proxies.length;
-  h += S.comp.open ? composerHtml(g) : `<button class="addrow" data-act="comp-open">${svg(P.plus)}Add proxy</button>` +
+  h += calcGroupHtml(g, q, devMatch);
+  h += S.comp.open ? composerHtml(g) : S.calc.open && !S.calc.id ? calcFormHtml(g) : `<button class="addrow" data-act="comp-open">${svg(P.plus)}Add proxy</button>` +
+    (!g.un && n ? `<button class="addrow" data-act="calc-open">${svg(P.calc)}Add calculation</button>` : "") +
     (!g.un && nUn ? `<button class="addrow" data-act="attach-open">${svg(P.inbox)}Add unassigned proxies<span class="count">${nUn}</span></button>` : "");
-  if (n && !S.comp.open) h += `<p class="hint dndhint">Tip: drag a proxy onto a device in the sidebar to move it there${manual && !q && n > 1 ? ", or up and down the list to reorder it" : ""}.</p>`;
+  if (n && !S.comp.open && !S.calc.open) h += `<p class="hint dndhint">Tip: drag a proxy onto a device in the sidebar to move it there${manual && !q && n > 1 ? ", or up and down the list to reorder it" : ""}.</p>`;
   body.innerHTML = h;
   S.fresh = null;
-  bar.innerHTML = S.comp.open ? "" : `<button class="btn primary" data-act="comp-open">${svg(P.plus)}Add proxy</button>`;
+  bar.innerHTML = S.comp.open || S.calc.open ? "" : `<button class="btn primary" data-act="comp-open">${svg(P.plus)}Add proxy</button>`;
 }
 
 // The new device's Home Assistant area (changed later on its device page in HA).
@@ -875,11 +880,108 @@ function rowHtml(p, opts = {}){
   return h + "</li>";
 }
 
+/* ---------- calculations ---------- */
+const CALC_OPS = { mean:["Average", "The arithmetic mean of the chosen entities."], sum:["Sum", "The chosen entities added together."] };
+// Proxies with an equal calc_kind can be calculated together ("temperature", "battery|%").
+const kindName = k => String(k || "").split("|")[0].replace(/_/g, " ");
+const numState = p => { const x = parseFloat(p?.live_state); return Number.isFinite(x) ? x : null; };
+// Calculations that use a proxy.
+const calcsUsing = id => allCalcs().filter(c => c.inputs.includes(id));
+// What the form offers: the device's proxies that share their kind with another
+// one, or, when changing a calculation, those of its kind and its own inputs.
+function calcOptions(g){
+  const c = S.calc, cur = c.id && allCalcs().find(x => x.id === c.id);
+  let ps = g.proxies.filter(p => p.calc_kind);
+  if (cur) ps = [...ps.filter(p => p.calc_kind === cur.calc_kind), ...cur.inputs.map(findProxy).filter(p => p && !g.proxies.includes(p))];
+  else { const n = {}; ps.forEach(p => { n[p.calc_kind] = (n[p.calc_kind] || 0) + 1; }); ps = ps.filter(p => n[p.calc_kind] > 1); }
+  return ps.sort((a, b) => a.calc_kind.localeCompare(b.calc_kind) || a.name.localeCompare(b.name));
+}
+function calcInfo(g){
+  const c = S.calc, cur = c.id && allCalcs().find(x => x.id === c.id);
+  const inputs = c.inputs.map(findProxy).filter(Boolean), first = inputs[0];
+  const kind = cur ? cur.calc_kind : first ? first.calc_kind : "";
+  const locked = !!cur && cur.is_energy;
+  const sug = kind ? `${CALC_OPS[c.op][0]} ${kindName(kind)}` : "";
+  const name = c.nameTouched ? c.name : sug;
+  const ap = g.un ? {} : areaParts(g.area_id);
+  const defEid = cur ? cur.entity_id : freeId("sensor", fmtObjId("sensor", { entity:name.trim() || "name", device:g.un ? "" : g.name, area:ap.area, floor:ap.floor }), usedIds());
+  const eid = c.eidTouched ? c.eid.trim().toLowerCase() : defEid || "";
+  const eidErr = !c.eidTouched || eid === cur?.entity_id ? "" : !(VALID_EID.test(eid) && eid.startsWith("sensor.")) ? "Use a valid sensor.object_id." : usedIds().has(eid) ? "Already in use." : "";
+  // A calculation whose inputs were deleted can still be renamed.
+  const same = !!cur && JSON.stringify(c.inputs) === JSON.stringify(cur.inputs.filter(findProxy));
+  const enough = locked || same || inputs.length > 1;
+  return { cur, inputs, kind, locked, name, defEid, eid, eidErr, enough, ready:!!name.trim() && !eidErr && enough };
+}
+function calcPreviewHtml(g, info){
+  const c = S.calc, out = t => `<div class="fl">Preview</div>` + (info.eid && info.enough ? `<div class="pe">${esc(info.eid)}</div>` : `<div class="pe ph">sensor.name_device</div>`) + `<p>${t}</p>`;
+  if (!info.enough) return out(info.inputs.length ? "Tick at least one more entity of the same kind." : "Tick two or more entities of the same kind.");
+  if (info.locked) return out(`Now ${esc(liveText(info.cur))}.`);
+  const first = info.inputs[0], unit = info.cur ? info.cur.unit : first.unit, u = unit ? " " + unit : "";
+  const vals = [];
+  for (const p of info.inputs) {
+    const v = numState(p); if (v === null) continue;
+    const f = (p.unit || "") === (unit || "") ? 1 : 1 / ((p.unit_factors || {})[unit || ""] || NaN);
+    if (!Number.isFinite(f)) return out("The entities are converted to the same unit first.");
+    vals.push(v * f);
+  }
+  const gone = info.inputs.length - vals.length, note = gone && vals.length ? ` ${gone === 1 ? "One is" : gone + " are"} unavailable now.` : "";
+  if (!vals.length) return out("None of these entities has a reading now, so the result is unavailable.");
+  if (gone && first.is_energy) return out(`An unavailable counter counts with its last total.`);
+  const sum = vals.reduce((a, b) => a + b, 0), list = vals.map(fmtNum).join(" + ");
+  return out(esc(c.op === "mean" ? `(${list}) ÷ ${vals.length} = ${fmtNum(sum / vals.length)}${u}.` : `${list} = ${fmtNum(sum)}${u}.`) + note);
+}
+const calcEidHint = info => info.eidErr ? `<span class="bad">${esc(info.eidErr)}</span>` : info.cur ? (info.eid !== info.cur.entity_id ? `Saving renames <b>${esc(info.cur.entity_id)}</b>. Update dashboards and automations that use the old ID.` : "") : "Suggested from the entity ID format. Edit it to choose your own.";
+function calcFormHtml(g){
+  const c = S.calc, info = calcInfo(g), opts = calcOptions(g), edit = !!info.cur;
+  let h = `<section class="composer" id="calc-form" aria-labelledby="cc-t"><h3 id="cc-t">${edit ? "Change calculation" : "New calculation"}<small>in ${esc(g.name)}</small></h3>`;
+  if (!edit && !opts.length) return h + `<p>This device needs at least two proxies of the same kind, such as two temperatures. Text sensors, and counters other than energy, can&rsquo;t be calculated.</p>
+    <div class="acts"><button class="btn ghost" data-act="calc-close">Close</button></div></section>`;
+  if (info.locked) h += `<p class="hint" style="margin:0 0 16px">The operation and entities of an energy calculation can&rsquo;t change: its total would jump, and Home Assistant would record that as consumption. Add a new calculation instead.</p>`;
+  h += `<fieldset><legend class="fl">Calculate</legend>` + Object.entries(CALC_OPS).map(([k, [t, d]]) => radio("cc-op", k, c.op === k, t, d, "calc.op", "", info.locked ? "disabled" : "")).join("") + `</fieldset>
+    <fieldset class="rpc"><legend class="fl">Entities<span class="n">${plural(info.inputs.length, "chosen").replace("chosens", "chosen")}</span></legend>` +
+    opts.map(p => { const other = !!info.kind && p.calc_kind !== info.kind;
+      return `<label class="rc"><input type="checkbox" data-bind="calc.input" data-id="${esc(p.id)}" value="${esc(p.id)}" ${c.inputs.includes(p.id) ? "checked" : ""} ${other || info.locked ? "disabled" : ""}><span class="rd sq"></span>
+        <span><span class="rt">${esc(p.name)} <span class="tag">${esc(kindName(p.calc_kind))}</span></span><span class="rs"><span class="mono">${esc(p.entity_id)}</span> · ${esc(liveText(p))}</span></span></label>`; }).join("") +
+    `<p class="hint">${edit ? "Only entities of the same kind can be added." : "Only entities of the same kind can be combined."} An unavailable entity is left out${info.kind.startsWith("energy") ? ", but an energy counter keeps counting with its last total" : ""}.</p></fieldset>
+    <div class="field" style="margin-top:14px"><label class="l" for="cc-name">Name</label><input class="in" id="cc-name" data-bind="calc.name" value="${esc(info.name)}" autocomplete="off" placeholder="e.g. Average humidity" enterkeyhint="next"></div>
+    <div class="field"><label class="l" for="cc-eid">Entity ID</label><input class="in mono" id="cc-eid" data-bind="calc.eid" value="${esc(c.eidTouched ? c.eid : info.enough ? info.defEid : "")}" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="sensor.name_device" aria-describedby="cc-eid-hint"><p class="hint" id="cc-eid-hint" aria-live="polite">${calcEidHint(info)}</p></div>
+    <div class="preview" id="cc-prev" aria-live="polite">${calcPreviewHtml(g, info)}</div>
+    <div class="acts"><button class="btn primary grow" id="cc-go" data-act="calc-save" ${info.ready && !S.busy ? "" : "disabled"}>${S.busy ? "Saving…" : edit ? "Save changes" : "Create calculation"}</button><button class="btn ghost" data-act="calc-close">Cancel</button>` +
+    (edit ? `<button class="btn danger" data-act="del-calc" data-id="${esc(c.id)}">${svg(P.trash)}Delete</button>` : "") + `</div></section>`;
+  return h;
+}
+function updateCalc(){
+  const g = group(); if (!g || !S.calc.open) return;
+  const c = S.calc, info = calcInfo(g), pv = $("#cc-prev"), go = $("#cc-go"), f = $("#cc-eid"), hn = $("#cc-eid-hint");
+  const html = calcPreviewHtml(g, info); if (pv && pv.innerHTML !== html) pv.innerHTML = html;
+  if (go) go.disabled = !info.ready || S.busy;
+  if (f && !c.eidTouched && info.enough && root.activeElement !== f) f.value = info.defEid;
+  if (hn) hn.innerHTML = calcEidHint(info);
+}
+function calcGroupHtml(g, q, devMatch){
+  const all = g.calculations || [], list = q && !devMatch ? all.filter(c => matches(c, q)) : all;
+  if (!list.length) return "";
+  return `<div class="sechead"><h3>Calculated</h3><span class="count">${all.length}</span></div><ul class="rows" role="list" aria-label="Calculated">` + list.map(c => {
+    const open = S.calc.open && S.calc.id === c.id, n = c.inputs.length;
+    const names = c.inputs.map(i => findProxy(i)?.name || "deleted proxy").join(", ");
+    return `<li class="row" data-open="${open}"><button class="rmain" data-act="calc-edit" data-id="${esc(c.id)}" aria-expanded="${open}">
+      <span class="ico ${c.is_energy ? "energy" : ""}">${svg(P.calc)}</span>
+      <span class="rtxt"><span class="rname">${hl(c.name, q)}</span><span class="rsub">${esc(c.entity_id || "")}</span><span class="rsub" title="${esc(names)}">${esc(CALC_OPS[c.operation][0])} of ${n ? esc(names) : "nothing: its proxies were deleted"}</span></span>
+      <span class="chip" data-live="${esc(c.id)}" data-st="${esc(liveSt(c))}">${esc(liveText(c))}</span>${svg(P.chev, "chev")}</button>${open ? `<div class="panel">${calcFormHtml(g)}</div>` : ""}</li>`;
+  }).join("") + `</ul>`;
+}
+const calcNames = cs => cs.map(c => `<b>${esc(c.name)}</b>`).join(", ");
+// Said before a proxy that calculations use is deleted.
+function calcWarnHtml(id){
+  const cs = calcsUsing(id); if (!cs.length) return "";
+  return `<div class="rswarn" role="note" style="margin:0 0 14px">Used by ${cs.length === 1 ? "the calculation" : "the calculations"} ${calcNames(cs)}. ${cs[0].is_energy ? "The total so far stays in the result, but nothing more is counted for this proxy." : `${cs.length === 1 ? "It continues" : "They continue"} with the entities that remain.`}</div>`;
+}
+
 /* ---------- composer ---------- */
 const VALID_EID = /^(?!.+__)(?!_)[\da-z_]+(?<!_)\.(?!_)[\da-z_]+(?<!_)$/;
 // Entity IDs a new proxy can't take: sources, proxies and every other existing
 // entity (or notify action) in the proxy domains, as the server reports them.
-const usedIds = () => new Set([...S.data.source_entities.map(s => s.entity_id), ...allProxies().map(p => p.entity_id), ...(S.data.taken_entity_ids || [])]);
+const usedIds = () => new Set([...S.data.source_entities.map(s => s.entity_id), ...allProxies().map(p => p.entity_id), ...allCalcs().map(c => c.entity_id), ...(S.data.taken_entity_ids || [])]);
 // Taking over the source's ID is moot when a seamless history entity already supplies the ID.
 function seamlessHist(){
   const c = S.comp; return c.mode === "history" ? (c.histItems||[]).find(h => h.entity_id === c.hist && h.seamless) : null;
@@ -1247,12 +1349,12 @@ function bkLine(n, text, items, cls=""){
 function bkPlural(n, w){ return plural(n, w).replace("proxys", "proxies"); }
 function bkChanges(r){
   if (!r) return 0;
-  return ["add","update","remove"].reduce((a, k) => a + r.devices[k].length + r.proxies[k].length, 0);
+  return ["add","update","remove"].reduce((a, k) => a + r.devices[k].length + r.proxies[k].length + r.calculations[k].length, 0);
 }
 function backupSheet(s, busy){
   if (!s.preview) {
     const body = `<section class="bk"><h3 class="fl">Export</h3>
-        <p>Download a JSON file with your virtual devices and proxies, including each proxy&rsquo;s entity ID, icon and energy total.</p>
+        <p>Download a JSON file with your virtual devices, proxies and calculations, including each proxy&rsquo;s entity ID, icon and energy total.</p>
         <button class="btn" data-act="bk-export" ${busy?"disabled":""}>${svg(P.download)}${busy && s.exporting ? "Exporting…" : "Download backup"}</button></section>
       <section class="bk"><h3 class="fl">Restore</h3>
         <p>Choose a backup file. You&rsquo;ll see what it changes before anything is imported.</p>
@@ -1261,7 +1363,7 @@ function backupSheet(s, busy){
       <p class="hint">Home Assistant&rsquo;s own backups (Settings &rarr; System &rarr; Backups) include Magnolia Proxy too.</p>`;
     return { title:"Backup & restore", body, foot:`<button class="btn primary grow" data-act="sheet-close">Done</button>` };
   }
-  const r = s.preview, d = r.devices, p = r.proxies, n = bkChanges(r);
+  const r = s.preview, d = r.devices, p = r.proxies, c = r.calculations, n = bkChanges(r);
   const created = s.data && s.data.created ? new Date(s.data.created) : null;
   let body = `<p><b>${esc(s.fileName)}</b>${created && !isNaN(created) ? `<br><span class="hint">Made ${esc(created.toLocaleString())}</span>` : ""}</p>
     <fieldset${s.loading ? " disabled" : ""}><legend class="fl">How to import</legend>` +
@@ -1269,11 +1371,14 @@ function backupSheet(s, busy){
   body += `<h3 class="fl">What changes</h3><ul class="bk-sum">` +
     bkLine(d.add.length, `Add ${plural(d.add.length, "device")}`, d.add) +
     bkLine(p.add.length, `Add ${bkPlural(p.add.length, "proxy")}`, p.add) +
+    bkLine(c.add.length, `Add ${plural(c.add.length, "calculation")}`, c.add) +
     bkLine(d.update.length, `Update ${plural(d.update.length, "device")}`, d.update) +
     bkLine(p.update.length, `Update ${bkPlural(p.update.length, "proxy")}`, p.update) +
+    bkLine(c.update.length, `Update ${plural(c.update.length, "calculation")}`, c.update) +
     bkLine(d.remove.length, `Delete ${plural(d.remove.length, "device")}`, d.remove, "del") +
     bkLine(p.remove.length, `Delete ${bkPlural(p.remove.length, "proxy")}`, p.remove, "del") +
-    bkLine(d.keep.length + p.keep.length, `Already here, left as they are: ${[d.keep.length ? plural(d.keep.length, "device") : "", p.keep.length ? bkPlural(p.keep.length, "proxy") : ""].filter(Boolean).join(" and ")}`, [...d.keep, ...p.keep]) +
+    bkLine(c.remove.length, `Delete ${plural(c.remove.length, "calculation")}`, c.remove, "del") +
+    bkLine(d.keep.length + p.keep.length + c.keep.length, `Already here, left as they are: ${[d.keep.length ? plural(d.keep.length, "device") : "", p.keep.length ? bkPlural(p.keep.length, "proxy") : "", c.keep.length ? plural(c.keep.length, "calculation") : ""].filter(Boolean).join(", ")}`, [...d.keep, ...p.keep, ...c.keep]) +
     (n ? "" : `<li>Nothing to import: everything in the backup is already here.</li>`) + `</ul>`;
   const warns = [];
   if (r.missing_sources.length) warns.push(`<li><span class="warn">${bkPlural(r.missing_sources.length, "proxy")} use${r.missing_sources.length===1?"s":""} a source that isn&rsquo;t here</span><span class="who">They stay unavailable until it appears: ${esc(r.missing_sources.slice(0, 6).map(x => x.source_entity).join(", "))}${r.missing_sources.length > 6 ? " and more" : ""}</span></li>`);
@@ -1281,7 +1386,7 @@ function backupSheet(s, busy){
   if (r.skipped.length) warns.push(`<li><span class="warn">${bkPlural(r.skipped.length, "proxy")} can&rsquo;t be imported</span><span class="who">${esc(r.skipped.slice(0, 6).map(x => `${x.name}: ${x.reason}`).join("; "))}</span></li>`);
   if (warns.length) body += `<h3 class="fl">Check first</h3><ul class="bk-sum">${warns.join("")}</ul>`;
   if (p.add.length) body += `<p class="hint">Added energy proxies continue the backup&rsquo;s totals. Existing ones keep their current totals.</p>`;
-  const del = d.remove.length + p.remove.length;
+  const del = d.remove.length + p.remove.length + c.remove.length;
   const foot = `<button class="btn" data-act="bk-back" ${busy?"disabled":""}>Back</button>` +
     `<button class="btn ${del ? "danger solid" : "primary"}" data-act="bk-import" ${(busy||s.loading||!n)?"disabled":""}>${busy ? "Importing…" : !n ? "Nothing to import" : del ? `Import and delete ${del}` : "Import"}</button>`;
   return { title:"Restore backup", body, foot };
@@ -1443,11 +1548,14 @@ function renderSheet(){
   } else if (s.type === "del-device") {
     const g = S.data.devices.find(d => d.id === s.id); if (!g) { S.sheet = null; root.innerHTML = ""; return; }
     title = "Delete this device?";
-    const n = g.proxies.length, np = plural(n,"proxy").replace("proxys","proxies");
+    const n = g.proxies.length + (g.calculations || []).length, np = [g.proxies.length ? plural(g.proxies.length,"proxy").replace("proxys","proxies") : "", (g.calculations || []).length ? plural(g.calculations.length,"calculation") : ""].filter(Boolean).join(" and ");
+    const what = (g.calculations || []).length ? ["Its entity", "Its entities", "its entity", "all its entities"] : ["Its proxy", "Its proxies", "its proxy", "all its proxies"];
+    // Calculations of other devices that use this device's proxies.
+    const others = allCalcs().filter(c => c.virtual_device_id !== g.id && c.inputs.some(i => g.proxies.some(p => p.id === i)));
     body = n
       ? `<p><b>${esc(g.name)}</b> has ${np}. Choose what happens to ${n===1?"it":"them"}:</p>
-        <p><b>Keep entities</b> deletes only the device. ${n===1?"Its proxy moves":"Its proxies move"} to Unassigned and ${n===1?"keeps its":"keep their"} entity ID${n===1?"":"s"}, history and totals, so dashboards and automations keep working.</p>
-        <p><b>Delete</b> permanently removes the device and ${n===1?"its proxy":"all its proxies"}. Dashboards and automations that use ${n===1?"it":"them"} will stop working.</p>`
+        <p><b>Keep entities</b> deletes only the device. ${n===1?what[0]+" moves":what[1]+" move"} to Unassigned and ${n===1?"keeps its":"keep their"} entity ID${n===1?"":"s"}, history and totals, so dashboards and automations keep working.</p>
+        <p><b>Delete</b> permanently removes the device and ${n===1?what[2]:what[3]}. Dashboards and automations that use ${n===1?"it":"them"} will stop working.${others.length ? ` ${calcNames(others)} on another page will go on without them.` : ""}</p>`
       : `<p><b>${esc(g.name)}</b> and all its settings will be permanently removed.</p>`;
     foot = `<button class="btn" data-act="sheet-close">Cancel</button>` +
       (n ? `<button class="btn" data-act="do-del-device" data-keep="1" ${busy?"disabled":""}>${busy && s.keep?"Deleting…":"Keep entities"}</button>` : "") +
@@ -1460,8 +1568,14 @@ function renderSheet(){
     body = `<p><b>${esc(p.name)}</b><br><span class="mono" style="font-size:13.5px;overflow-wrap:anywhere">${esc(p.entity_id)}</span></p>` +
       (ren ? `<p>The proxy entity is removed and the source ${mono(p.source_entity)} is renamed to ${mono(p.entity_id)}.</p>`
            : `<p>The proxy entity is removed. The source ${mono(p.source_entity)} is not touched.</p>`) +
+      calcWarnHtml(p.id) +
       (canRen ? `<label class="rc"><input type="checkbox" data-bind="dp.rename" ${ren?"checked":""}><span class="rd sq"></span><span><span class="rt">Give the source this proxy&rsquo;s entity ID</span><span class="rs">Dashboards and automations that use ${mono(p.entity_id)} then follow the source instead of breaking.</span></span></label>` : "");
     foot = `<button class="btn" data-act="sheet-close">Keep it</button><button class="btn danger solid" data-act="do-del-proxy" ${busy?"disabled":""}>${busy?"Deleting…":"Delete proxy"}</button>`;
+  } else if (s.type === "del-calc") {
+    const c = allCalcs().find(x => x.id === s.id); if (!c) { S.sheet = null; root.innerHTML = ""; return; }
+    title = "Delete this calculation?";
+    body = `<p><b>${esc(c.name)}</b><br><span class="mono" style="font-size:13.5px;overflow-wrap:anywhere">${esc(c.entity_id || "")}</span></p><p>The calculated entity is removed. The proxies it uses are not touched.</p>`;
+    foot = `<button class="btn" data-act="sheet-close">Keep it</button><button class="btn danger solid" data-act="do-del-calc" ${busy?"disabled":""}>${busy?"Deleting…":"Delete calculation"}</button>`;
   } else if (s.type === "attach") {
     const g = S.data.devices.find(d => d.id === s.id); if (!g) { S.sheet = null; root.innerHTML = ""; return; }
     title = "Add unassigned proxies";
@@ -1534,7 +1648,7 @@ function renderSheet(){
           const acts = it.proxy_entity_id ? ["disable", "hide", "delete"] : ["delete"];
           aside = `<fieldset style="margin:10px 0 0"><legend class="fl">The new device has nothing for it to follow</legend>
             ${radio("rpa-"+it.proxy_id, "", !a, "Keep it as it is", `Still follows <span class="mono">${esc(it.current_source_entity)}</span>.`, "rp.aside", it.proxy_id)}
-            ${acts.map(k => radio("rpa-"+it.proxy_id, k, a === k, ASIDE[k][0], ASIDE[k][1], "rp.aside", it.proxy_id)).join("")}</fieldset>`;
+            ${acts.map(k => radio("rpa-"+it.proxy_id, k, a === k, ASIDE[k][0], ASIDE[k][1], "rp.aside", it.proxy_id)).join("")}</fieldset>${a === "delete" ? calcWarnHtml(it.proxy_id) : ""}`;
         }
         const mt = matchOffer(it, pick, sm), mOn = mt && (s.match[it.proxy_id] ?? mt.dflt);
         const matchHtml = mt ? `<label class="rc" style="margin:10px 0 0"><input type="checkbox" data-bind="rp.match" data-id="${esc(it.proxy_id)}" ${mOn?"checked":""}><span class="rd sq"></span><span><span class="rt">${esc(mt.title)}</span><span class="rs">${mt.desc}</span></span></label>` : "";
@@ -1576,13 +1690,18 @@ function applyScreen(){
 
 /* ---------- data ---------- */
 function structSig(d){
-  return JSON.stringify([d.devices.map(x => [x.id,x.name,x.model,x.area,x.proxies.map(p => [p.id,p.name,p.entity_id,p.source_entity,p.domain])]),
-    d.unassigned_proxies.map(p => [p.id,p.name,p.entity_id,p.source_entity,p.area]), (d.areas||[]).map(a => [a.id,a.name]), d.source_entities.map(s => s.entity_id + (s.hidden ? "~" : "")), d.real_devices.map(r => [r.id, r.name, (r.entities||[]).map(e => e.entity_id)])]);
+  // Readings aren't part of it: they are updated in place.
+  return JSON.stringify([d.devices.map(x => [x.id,x.name,x.model,x.area,x.proxies.map(p => [p.id,p.name,p.entity_id,p.source_entity,p.domain,p.calc_kind]), x.calculations]), d.unassigned_calculations,
+    d.unassigned_proxies.map(p => [p.id,p.name,p.entity_id,p.source_entity,p.area]), (d.areas||[]).map(a => [a.id,a.name]), d.source_entities.map(s => s.entity_id + (s.hidden ? "~" : "")), d.real_devices.map(r => [r.id, r.name, (r.entities||[]).map(e => e.entity_id)])], (k, v) => k === "live_state" ? undefined : v);
 }
 function normalizeSel(){
   const ids = S.data.devices.map(d => d.id);
   if (S.sel !== "unassigned" && !ids.includes(S.sel)) S.sel = ids[0] || "unassigned";
   if (S.expanded && !findProxy(S.expanded)) S.expanded = null;
+  if (S.calc.open) {
+    if (S.calc.id && !allCalcs().some(c => c.id === S.calc.id)) S.calc = { open:false };
+    else S.calc.inputs = S.calc.inputs.filter(findProxy);
+  }
   Object.keys(S.edit).forEach(k => { if (!findProxy(k)) delete S.edit[k]; });
 }
 async function load(){
@@ -1595,11 +1714,11 @@ async function initialLoad(){
   render();
 }
 function updateLive(){
-  for (const p of allProxies()) {
+  for (const p of [...allProxies(), ...allCalcs()]) {
     const el = root.querySelector(`[data-live="${CSS.escape(p.id)}"]`);
     if (el) { const t = liveText(p); if (el.textContent !== t) el.textContent = t; el.dataset.st = liveSt(p); }
   }
-  updateComp();
+  updateComp(); updateCalc();
 }
 async function refresh(){
   if (S.busy || S.loading) return;
@@ -1638,7 +1757,7 @@ function copy(text, btn){
 
 /* ---------- actions ---------- */
 function selectDev(id){
-  S.sel = id; S.expanded = null; S.comp.open = false; S.error = null;
+  S.sel = id; S.expanded = null; S.comp.open = false; S.calc = { open:false }; S.error = null;
   if (!isWide()) S.screen = "detail";
   render(); $("#dscroll").scrollTop = 0;
   if (!isWide()) setTimeout(() => $("#dtitle")?.focus({preventScroll:true}), 360);
@@ -1658,6 +1777,7 @@ function newProxy(){
 }
 function openComp(){
   S.comp = { open:true, name:"", nameTouched:false, source:"", srcText:"", takeover:false, eid:"", eidTouched:false, pid:"", pidTouched:false, ren:"", renTouched:false, mode:"zero", hist:"", histItems:null, histUnit:null, histLoading:false, histErr:null, hide:true };
+  S.calc = { open:false };
   S.expanded = null; render();
   // Focus now, inside the tap: iOS raises the keyboard only for a focus made
   // during the user's gesture. A later focus leaves the field focused with no
@@ -1707,7 +1827,7 @@ const ACT = {
     [ids[i], ids[j]] = [ids[j], ids[i]]; saveOrder(g, ids);
   },
   "clear-q": () => { S.q = ""; $("#q").value = ""; render(); },
-  "toggle": el => { const id = el.dataset.id; S.expanded = S.expanded === id ? null : id; if (S.expanded) { const p = findProxy(id); S.edit[id] = newEdit(p); S.fresh = id; } else delete S.edit[id]; render(); },
+  "toggle": el => { const id = el.dataset.id; S.calc = { open:false }; S.expanded = S.expanded === id ? null : id; if (S.expanded) { const p = findProxy(id); S.edit[id] = newEdit(p); S.fresh = id; } else delete S.edit[id]; render(); },
   "collapse": () => { const id = S.expanded; S.expanded = null; delete S.edit[id]; render(); setTimeout(() => focusByFid("a:toggle|"+id+"|"), 0); },
   "eid-copy": el => { const f = root.getElementById("ei-" + el.dataset.id); if (f) copy(f.value.trim(), el.closest(".eid")); },
   // Fills in the default ID (numbered if taken); Save changes applies it.
@@ -1748,10 +1868,10 @@ const ACT = {
   },
   "del-device": () => openSheet({ type:"del-device", id:S.sel }),
   "do-del-device": async el => {
-    const s = S.sheet, id = s.id, keep = el.dataset.keep === "1", n = S.data.devices.find(d => d.id === id)?.proxies.length || 0;
+    const s = S.sheet, id = s.id, keep = el.dataset.keep === "1", dv = S.data.devices.find(d => d.id === id), nc = dv?.calculations?.length || 0, n = (dv?.proxies.length || 0) + nc;
     s.keep = keep;
     const ok = await act(() => api("DELETE", "magnolia_proxy/devices/" + id + (keep ? "?keep_proxies=1" : "")),
-      keep ? `Device deleted · ${plural(n,"proxy").replace("proxys","proxies")} moved to Unassigned` : "Device deleted", true);
+      keep ? `Device deleted · ${nc ? plural(n,"entity").replace("entitys","entities") : plural(n,"proxy").replace("proxys","proxies")} moved to Unassigned` : "Device deleted", true);
     if (ok) { S.sheet = null; S.expanded = null; if (keep) S.sel = "unassigned"; else S.screen = "list"; render(); }
   },
   "hide-open": () => openSheet({ type:"hide-all" }),
@@ -1844,6 +1964,37 @@ const ACT = {
   "do-attach": () => moveProxies(S.sheet.picked, S.sheet.id),
   "move-open": el => openSheet({ type:"move", id:el.dataset.id, dest:"" }),
   "do-move": () => moveProxies([S.sheet.id], S.sheet.dest),
+  "calc-open": () => {
+    S.calc = { open:true, id:null, op:"mean", inputs:[], name:"", nameTouched:false, eid:"", eidTouched:false };
+    S.comp.open = false; S.expanded = null; render(); reveal($("#calc-form"));
+    root.querySelector('[data-bind="calc.op"]:checked')?.focus({preventScroll:true});
+  },
+  "calc-edit": el => {
+    const c = allCalcs().find(x => x.id === el.dataset.id); if (!c) return;
+    S.calc = S.calc.open && S.calc.id === c.id ? { open:false }
+      : { open:true, id:c.id, op:c.operation, inputs:[...c.inputs].filter(findProxy), name:c.name, nameTouched:true, eid:"", eidTouched:false };
+    S.comp.open = false; S.expanded = null; render();
+  },
+  "calc-close": () => { const id = S.calc.id; S.calc = { open:false }; render(); focusByFid(id ? "a:calc-edit|" + id + "|" : "a:calc-open||"); },
+  "calc-save": async () => {
+    const g = group(), info = calcInfo(g), c = S.calc, cur = info.cur; if (!info.ready) return;
+    const body = {};
+    if (!cur) Object.assign(body, { name:info.name.trim(), operation:c.op, inputs:c.inputs, virtual_device_id:g.id, entity_id:info.eid });
+    else {
+      if (info.name.trim() !== cur.name) body.name = info.name.trim();
+      if (info.eid && info.eid !== cur.entity_id) body.entity_id = info.eid;
+      if (!info.locked && c.op !== cur.operation) body.operation = c.op;
+      if (!info.locked && JSON.stringify([...c.inputs].sort()) !== JSON.stringify([...cur.inputs].sort())) body.inputs = c.inputs;
+      if (!Object.keys(body).length) { toast("No changes to save"); return; }
+    }
+    const ok = await act(() => cur ? api("PATCH", "magnolia_proxy/calculations/" + cur.id, body) : api("POST", "magnolia_proxy/calculations", body), cur ? "Saved " + info.name.trim() : "Calculation created");
+    if (ok) { S.calc = { open:false }; render(); }
+  },
+  "del-calc": el => openSheet({ type:"del-calc", id:el.dataset.id }),
+  "do-del-calc": async () => {
+    const id = S.sheet.id, ok = await act(() => api("DELETE", "magnolia_proxy/calculations/" + id), "Calculation deleted", true);
+    if (ok) { S.calc = { open:false }; S.sheet = null; render(); }
+  },
   "comp-close": () => { S.comp.open = false; render(); },
   "comp-create": async () => {
     const g = group(), info = compInfo(g), c = S.comp, src = info.src; if (!info.ready) return;
@@ -1933,6 +2084,10 @@ function bind(path, el, type){
     case "comp.mode": S.comp.mode = v; render(); break;
     case "comp.hide": S.comp.hide = el.checked; break;
     case "comp.hist": { const was = !!seamlessHist(); S.comp.hist = v; if (S.comp.takeover && was !== !!seamlessHist()) render(); else updateComp(); break; }
+    case "calc.op": S.calc.op = v; render(); break;
+    case "calc.input": { const c = S.calc; c.inputs = el.checked ? [...new Set([...c.inputs, v])] : c.inputs.filter(x => x !== v); render(); break; }
+    case "calc.name": S.calc.name = v; S.calc.nameTouched = true; updateCalc(); break;
+    case "calc.eid": { const c = S.calc; c.eid = v; c.eidTouched = v.trim() !== ""; updateCalc(); break; }
     case "nd.mode": S.sheet.mode = v; render(); break;
     case "bk.mode": if (S.sheet.mode !== v) { S.sheet.mode = v; bkPreview(); } break;
     case "bk.file": {
@@ -2014,7 +2169,7 @@ function bind(path, el, type){
     case "rn.name": { S.sheet.name = v; const b = $('[data-act="do-rename-device"]'); if (b) b.disabled = !v.trim() || v.trim() === S.sheet.orig || S.busy; break; }
   }
 }
-const TEXTUAL = new Set(["fmt.q","q","rp.q","at.q","nd.q","nd.vname","nd.id","edit.name","edit.eid","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","rp.pick","nd.name","rn.name"]);
+const TEXTUAL = new Set(["fmt.q","q","rp.q","at.q","nd.q","nd.vname","nd.id","edit.name","edit.eid","edit.source","comp.name","comp.source","comp.eid","comp.pid","comp.ren","calc.name","calc.eid","rp.pick","nd.name","rn.name"]);
 root.addEventListener("input", e => {
   const b = e.target.dataset && e.target.dataset.bind; if (b && TEXTUAL.has(b)) bind(b, e.target, "input");
   const sid = e.target.dataset && e.target.dataset.sug;
