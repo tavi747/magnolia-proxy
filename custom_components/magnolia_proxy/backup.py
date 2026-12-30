@@ -21,6 +21,7 @@ import logging
 import math
 from typing import Any
 
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, valid_entity_id
 from homeassistant.helpers import area_registry as ar
@@ -28,6 +29,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
+from .calculations import OPERATIONS, parse_number
 from .const import DOMAIN, SUPPORTED_DOMAINS
 from .device_copy import async_add_device_now
 from .registry_devices import device_by_identifier
@@ -89,6 +91,18 @@ async def async_export_backup(store: MagnoliaProxyStore) -> dict[str, Any]:
             }
         )
 
+    calculation_items: list[dict[str, Any]] = []
+    for calculation in store.raw_calculations().values():
+        entity_id = _proxy_entity_id(ent_reg, calculation)
+        reg_entry = ent_reg.async_get(entity_id) if entity_id else None
+        calculation_items.append(
+            {
+                **calculation,
+                "entity_id": entity_id,
+                "icon": reg_entry.icon if reg_entry else None,
+            }
+        )
+
     energy = {
         pid: dict(state)
         for pid in proxies
@@ -101,6 +115,7 @@ async def async_export_backup(store: MagnoliaProxyStore) -> dict[str, Any]:
         "created": datetime.now(UTC).isoformat(timespec="seconds"),
         "devices": device_items,
         "proxies": proxy_items,
+        "calculations": calculation_items,
         "energy": energy,
     }
 
@@ -122,6 +137,68 @@ def _req_str(item: dict[str, Any], key: str, where: str) -> str:
     if value is None or not value.strip():
         raise ValueError(f"{where}: '{key}' is required")
     return value.strip()
+
+
+def _validate_calculation(
+    item: Any,
+    where: str,
+    devices: dict[str, dict[str, Any]],
+    proxies: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Check one backed-up calculation and return it normalized."""
+    if not isinstance(item, dict):
+        raise ValueError(f"{where} must be an object")
+    operation = _req_str(item, "operation", where)
+    if operation not in OPERATIONS:
+        raise ValueError(f"{where}: unknown operation '{operation}'")
+    device_class = _req_str(item, "device_class", where)
+    if device_class not in {dc.value for dc in SensorDeviceClass}:
+        raise ValueError(f"{where}: unknown device class '{device_class}'")
+    frozen: dict[str, dict[str, Any]] = {}
+    raw_frozen = item.get("frozen") or {}
+    if not isinstance(raw_frozen, dict):
+        raise ValueError(f"{where}: 'frozen' must be an object")
+    for pid, total in raw_frozen.items():
+        value = parse_number(total.get("accumulated")) if isinstance(total, dict) else None
+        if value is None:
+            raise ValueError(f"{where}: 'frozen' has no valid total for {pid}")
+        frozen[pid] = {"accumulated": value, "unit": _opt_str(total, "unit", where)}
+    inputs = item.get("inputs")
+    if not isinstance(inputs, list) or not all(isinstance(i, str) for i in inputs):
+        raise ValueError(f"{where}: 'inputs' must be a list of proxy IDs")
+    for pid in inputs:
+        if pid not in frozen and (pid not in proxies or proxies[pid]["domain"] != "sensor"):
+            raise ValueError(f"{where}: input {pid} is not a sensor proxy in the backup")
+    dev_id = _opt_str(item, "virtual_device_id", where)
+    if dev_id is not None and dev_id not in devices:
+        raise ValueError(f"{where}: unknown virtual device {dev_id}")
+    entity_id = (_opt_str(item, "entity_id", where) or "").lower() or None
+    if entity_id is not None and (
+        not valid_entity_id(entity_id) or not entity_id.startswith("sensor.")
+    ):
+        raise ValueError(f"{where}: entity ID '{entity_id}' is not a sensor entity ID")
+    precision = item.get("precision")
+    record: dict[str, Any] = {
+        "id": _req_str(item, "id", where),
+        "name": _req_str(item, "name", where),
+        "domain": "sensor",
+        "operation": operation,
+        "inputs": list(dict.fromkeys(inputs)),
+        "virtual_device_id": dev_id,
+        "device_class": device_class,
+        "unit": _opt_str(item, "unit", where),
+        "precision": precision if type(precision) is int and 0 <= precision <= 6 else None,
+        "entity_id": entity_id,
+        "icon": _opt_str(item, "icon", where),
+    }
+    if frozen:
+        record["frozen"] = frozen
+    return record
+
+
+def _calculation_record(item: dict[str, Any]) -> dict[str, Any]:
+    """Return what the store keeps of a backed-up calculation."""
+    return {k: v for k, v in item.items() if k not in ("entity_id", "icon")}
 
 
 def validate_backup(data: Any) -> dict[str, Any]:
@@ -198,7 +275,25 @@ def validate_backup(data: Any) -> dict[str, Any]:
             "unit": _opt_str(item, "unit", where),
         }
 
-    entity_ids = [p["entity_id"] for p in proxies.values() if p["entity_id"]]
+    # Backups made before calculations existed have none.
+    raw_calculations = data.get("calculations", [])
+    if not isinstance(raw_calculations, list):
+        raise ValueError("'calculations' must be a list")
+    calculations: dict[str, dict[str, Any]] = {}
+    for i, item in enumerate(raw_calculations):
+        calculation = _validate_calculation(
+            item, f"Calculation {i + 1}", devices, proxies
+        )
+        cid = calculation["id"]
+        if cid in calculations or cid in proxies:
+            raise ValueError(f"Calculation ID {cid} appears twice")
+        calculations[cid] = calculation
+
+    entity_ids = [
+        p["entity_id"]
+        for p in (*proxies.values(), *calculations.values())
+        if p["entity_id"]
+    ]
     if len(entity_ids) != len(set(entity_ids)):
         raise ValueError("Two proxies in the backup have the same entity ID")
     taken = set(entity_ids)
@@ -228,7 +323,12 @@ def validate_backup(data: Any) -> dict[str, Any]:
             "unit": unit if isinstance(unit, str) else None,
         }
 
-    return {"devices": devices, "proxies": proxies, "energy": energy}
+    return {
+        "devices": devices,
+        "proxies": proxies,
+        "calculations": calculations,
+        "energy": energy,
+    }
 
 
 # ---------------------------------------------------------------- planning
@@ -273,6 +373,7 @@ def plan_import(
         "mode": mode,
         "devices": {"add": [], "update": [], "remove": [], "keep": []},
         "proxies": {"add": [], "update": [], "remove": [], "keep": []},
+        "calculations": {"add": [], "update": [], "remove": [], "keep": []},
         "skipped": [],
         "missing_sources": [],
         "id_conflicts": [],
@@ -318,6 +419,22 @@ def plan_import(
     if replace:
         # A skipped backup proxy leaves the current proxy with its ID alone.
         plan["proxies"]["remove"] = [p for p in proxies if p not in b_proxies]
+
+    calculations = store.raw_calculations()
+    for cid, calculation in backup["calculations"].items():
+        if cid in calculations and not replace:
+            plan["calculations"]["keep"].append(cid)
+            continue
+        plan["calculations"]["update" if cid in calculations else "add"].append(cid)
+        wanted_id = calculation["entity_id"]
+        if wanted_id and not _entity_id_free_for(hass, wanted_id, calculation):
+            plan["id_conflicts"].append(
+                {"id": cid, "name": calculation["name"], "entity_id": wanted_id}
+            )
+    if replace:
+        plan["calculations"]["remove"] = [
+            c for c in calculations if c not in backup["calculations"]
+        ]
     return plan
 
 
@@ -339,10 +456,20 @@ def summarize(
             for i in ids
         ]
 
+    def calculation_names(ids: list[str]) -> list[dict[str, str]]:
+        current = store.raw_calculations()
+        return [
+            {"id": i, "name": (backup["calculations"].get(i) or current.get(i) or {}).get("name", i)}
+            for i in ids
+        ]
+
     return {
         "mode": plan["mode"],
         "devices": {k: dev_names(v) for k, v in plan["devices"].items()},
         "proxies": {k: proxy_names(v) for k, v in plan["proxies"].items()},
+        "calculations": {
+            k: calculation_names(v) for k, v in plan["calculations"].items()
+        },
         "skipped": plan["skipped"],
         "missing_sources": plan["missing_sources"],
         "id_conflicts": plan["id_conflicts"],
@@ -467,7 +594,15 @@ async def async_import_backup(
         _claim_entity_id(store, proxy, wanted["entity_id"])
         _set_icon(store, proxy, wanted["icon"])
 
-    # 4. Proxies and devices not in the backup (replace).
+    # Calculations move before devices are removed, which would delete them.
+    calculations = store.raw_calculations()
+    b_calculations = backup["calculations"]
+    for cid in plan["calculations"]["update"]:
+        await store.async_move_proxy(cid, b_calculations[cid]["virtual_device_id"])
+
+    # 4. Calculations, proxies and devices not in the backup (replace).
+    for cid in plan["calculations"]["remove"]:
+        await store.async_delete_calculation(cid)
     for pid in plan["proxies"]["remove"]:
         try:
             await store.async_delete_proxy(pid)
@@ -506,6 +641,14 @@ async def async_import_backup(
         reload_hosts.add(record["virtual_device_id"])
         added_proxies.append(record)
 
+    # Calculations, now that all their inputs exist.
+    for cid in plan["calculations"]["update"] + plan["calculations"]["add"]:
+        wanted = b_calculations[cid]
+        calculations[cid] = record = _calculation_record(wanted)
+        _claim_entity_id(store, record, wanted["entity_id"])
+        _set_icon(store, record, wanted["icon"])
+        reload_hosts.add(record["virtual_device_id"])
+
     # 6. Proxy order (the first proxy is the device's main entity).
     for dev_id, dev in b_devices.items():
         if dev_id not in devices or dev_id in plan["devices"]["keep"]:
@@ -527,6 +670,8 @@ async def async_import_backup(
 
     for record in added_proxies:
         _set_icon(store, record, b_proxies[record["id"]]["icon"])
+    for cid in plan["calculations"]["add"]:
+        _set_icon(store, calculations[cid], b_calculations[cid]["icon"])
 
     summary["not_added_to_ha"] = [
         {"id": d, "name": devices[d]["name"]} for d in not_added

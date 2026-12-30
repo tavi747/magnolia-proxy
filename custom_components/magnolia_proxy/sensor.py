@@ -27,6 +27,7 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 
+from .calculated_sensor import CalculatedSensor
 from .const import DOMAIN
 from .storage import EnergyStateStore, MagnoliaProxyStore
 from .units import convert_unit, units_compatible
@@ -109,7 +110,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up all sensor proxies attached to this Virtual Device entry."""
     store: MagnoliaProxyStore = hass.data[DOMAIN]["store"]
-    entities = [
+    entities: list[SensorEntity] = [
         ProxySensor(
             hass,
             entry,
@@ -125,6 +126,10 @@ async def async_setup_entry(
         for proxy_def in store.proxies_for_entry(entry)
         if proxy_def["domain"] == "sensor"
     ]
+    entities.extend(
+        CalculatedSensor(store, calculation)
+        for calculation in store.calculations_for_entry(entry)
+    )
     async_add_entities(entities)
 
 

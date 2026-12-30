@@ -28,6 +28,7 @@ With Magnolia Proxy, your dashboards and automations use the **proxy** instead. 
 - [Virtual devices](#virtual-devices)
 - [Proxies](#proxies)
 - [Energy counters](#energy-counters)
+- [Calculated entities](#calculated-entities)
 - [Replacing a device](#replacing-a-device)
 - [Organizing devices and proxies](#organizing-devices-and-proxies)
 - [Backup & restore](#backup--restore)
@@ -131,6 +132,20 @@ When you add an energy proxy, choose **where the counter starts**:
 <img src="docs/screenshots/new-proxy.png" alt="Where does the counter start: Continue a recorded history, with sensor.old_desk_meter_energy chosen, which takes over its entity ID" width="560">
 
 If the old meter's entity ID is free and its recent statistics still exist (within the recorder's keep period, 10 days by default), the list marks it **Takes over entity ID**: the proxy takes that ID, so the Energy dashboard's statistics continue **without a gap**. Otherwise only the total is copied.
+
+## Calculated entities
+
+A calculated entity is a sensor with the **average** (arithmetic mean) or the **sum** of a virtual device's proxies, such as the average of two temperature sensors in one room. On the device's page, select **Add calculation**, choose the operation and tick two or more entities. The preview shows the result before you create it.
+
+<img src="docs/screenshots/new-calculation.png" alt="The New calculation form: the average of Humidity 1 and Humidity 2, with the other kinds greyed out and a preview of 55.1 %" width="560">
+
+- **Same kind only.** Entities can be combined when they have the same device class and the same (or a convertible) unit. Battery and humidity are both in %, but can't be mixed.
+- **Proxies, not sources.** The inputs are the device's proxies, so a calculation keeps working when you [replace the device](#replacing-a-device), or rename or move a proxy.
+- **Unavailable entities are left out.** They add nothing to a sum, and an average is divided by the entities that remain. The result is unavailable only when all of them are.
+- **Energy counters** (kWh) keep counting with their last total while unavailable or after their proxy is deleted, so the result doesn't drop and record false consumption. The operation and entities of an energy calculation can't be changed afterwards; add a new one instead. Restarting an input's total at 0 does lower the result.
+- **Not offered:** text sensors, sensors without a device class, wind direction, and counters other than energy, such as water and gas.
+
+Calculations are listed under **Calculated** on the device's page. Select one to change or delete it. Backups include them.
 
 ## Replacing a device
 
@@ -250,6 +265,8 @@ Everything the panel does goes through a REST API under `/api/magnolia_proxy/`, 
 | Change or move a proxy | `PATCH /api/magnolia_proxy/proxies/{id}` (`name`, `source_entity`, `entity_id`, `virtual_device_id`: `null` to unassign) |
 | A proxy's default entity ID | `GET /api/magnolia_proxy/proxies/{id}/default_entity_id` (`?name=` to preview another name; changes nothing) |
 | Delete a proxy | `DELETE /api/magnolia_proxy/proxies/{id}`; add `?rename_source=1` to give the source the proxy's ID |
+| Add a calculated entity | `POST /api/magnolia_proxy/calculations` (`name`, `operation`: `mean` or `sum`, `inputs`: a list of proxy IDs, `virtual_device_id`, `entity_id`) |
+| Change or delete a calculated entity | `PATCH` (`name`, `operation`, `inputs`, `entity_id`) or `DELETE /api/magnolia_proxy/calculations/{id}` |
 | Replace a device | `POST /api/magnolia_proxy/replace_plan` (`virtual_device_id`, `target_device_id`: plan the matches), then `POST /api/magnolia_proxy/replace_apply` (`match_state`, `unmatched`: proxy ID → `disable`, `hide` or `delete`) |
 | Hide every proxy's source entity | `POST /api/magnolia_proxy/hide_sources` (returns the IDs it hid) |
 | Recorded energy meters to continue | `GET /api/magnolia_proxy/energy_history?unit=kWh` |

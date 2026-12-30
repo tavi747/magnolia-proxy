@@ -14,6 +14,7 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
 
+from .calculations import kind_key, proxy_kind
 from .const import DOMAIN, SUPPORTED_DOMAINS
 from .device_mapping import (
     UNMATCHED_ACTIONS,
@@ -41,6 +42,8 @@ def async_register_api(hass: HomeAssistant, store: MagnoliaProxyStore) -> None:
     hass.http.register_view(MagnoliaEnergyHistoryView(hass, store))
     hass.http.register_view(MagnoliaProxyDetailView(hass, store))
     hass.http.register_view(MagnoliaProxyDefaultIdView(hass, store))
+    hass.http.register_view(MagnoliaCalculationsView(hass, store))
+    hass.http.register_view(MagnoliaCalculationDetailView(hass, store))
     hass.http.register_view(MagnoliaReplacePlanView(hass, store))
     hass.http.register_view(MagnoliaReplaceApplyView(hass, store))
     hass.http.register_view(MagnoliaExportView(hass, store))
@@ -52,6 +55,14 @@ def async_register_api(hass: HomeAssistant, store: MagnoliaProxyStore) -> None:
 
 class _BadRequest(Exception):
     """Raised when a request body is malformed."""
+
+
+def _input_ids(body: dict[str, Any]) -> list[str]:
+    """Return a calculation's inputs from the body: a list of proxy IDs."""
+    inputs = body.get("inputs")
+    if not isinstance(inputs, list) or not all(isinstance(i, str) for i in inputs):
+        raise _BadRequest("'inputs' must be a list of proxy IDs")
+    return inputs
 
 
 class _MagnoliaView(HomeAssistantView):
@@ -97,6 +108,27 @@ class MagnoliaStateView(_MagnoliaView):
 
     url = "/api/magnolia_proxy/state"
     name = "api:magnolia_proxy:state"
+
+    def _calculations(self, device_id: str | None) -> list[dict[str, Any]]:
+        """Return a device's calculations with their entity and current value."""
+        items = []
+        for record in self.store.list_calculations(device_id):
+            entity_id = self.store.proxy_entity_id(record)
+            state = self.hass.states.get(entity_id) if entity_id else None
+            items.append(
+                {
+                    **record,
+                    "entity_id": entity_id,
+                    "live_state": state.state if state else "pending_discovery",
+                    "unit_of_measurement": (
+                        state.attributes.get("unit_of_measurement") if state else None
+                    )
+                    or record["unit"],
+                    "is_energy": record["device_class"] == "energy",
+                    "calc_kind": kind_key((record["device_class"], record["unit"])),
+                }
+            )
+        return items
 
     async def get(self, request: web.Request) -> web.Response:
         if (err := self._admin_error(request)) is not None:
@@ -191,8 +223,11 @@ class MagnoliaStateView(_MagnoliaView):
                 proxy["unit"] = self.store.proxy_unit(proxy)
                 # Source units the proxy can convert from, with their factor.
                 proxy["unit_factors"] = unit_factors(proxy["unit"])
+                # Proxies with the same kind can be calculated together.
+                proxy["calc_kind"] = kind_key(proxy_kind(self.store, proxy))
                 proxies.append(proxy)
             dev["proxies"] = proxies
+            dev["calculations"] = self._calculations(dev["id"])
 
         area_reg = ar.async_get(self.hass)
         unassigned = []
@@ -222,12 +257,15 @@ class MagnoliaStateView(_MagnoliaView):
             proxy["unit"] = self.store.proxy_unit(proxy)
             # Source units the proxy can convert from, with their factor.
             proxy["unit_factors"] = unit_factors(proxy["unit"])
+            # Proxies with the same kind can be calculated together.
+            proxy["calc_kind"] = kind_key(proxy_kind(self.store, proxy))
             unassigned.append(proxy)
 
         return self.json(
             {
                 "devices": devices,
                 "unassigned_proxies": unassigned,
+                "unassigned_calculations": self._calculations(None),
                 "real_devices": list_real_devices(self.hass),
                 "areas": sorted(
                     (
@@ -478,6 +516,68 @@ class MagnoliaProxyDetailView(_MagnoliaView):
         if result is None:
             return self.json_message("Proxy not found", HTTPStatus.NOT_FOUND)
         return self.json(result)
+
+
+class MagnoliaCalculationsView(_MagnoliaView):
+    """Add a calculated entity to a virtual device."""
+
+    url = "/api/magnolia_proxy/calculations"
+    name = "api:magnolia_proxy:calculations"
+
+    async def post(self, request: web.Request) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        try:
+            body = await self._read_body(request)
+            calculation = await self.store.async_create_calculation(
+                name=self._str_field(body, "name"),
+                operation=self._str_field(body, "operation"),
+                inputs=_input_ids(body),
+                virtual_device_id=self._str_field(body, "virtual_device_id"),
+                entity_id=self._str_field(body, "entity_id") or None,
+            )
+        except (_BadRequest, ValueError) as exc:
+            return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)
+        return self.json({"calculation": calculation})
+
+
+class MagnoliaCalculationDetailView(_MagnoliaView):
+    """Change or delete a calculated entity."""
+
+    url = "/api/magnolia_proxy/calculations/{calculation_id}"
+    name = "api:magnolia_proxy:calculation_detail"
+
+    async def patch(self, request: web.Request, calculation_id: str) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        if self.store.get_calculation(calculation_id) is None:
+            return self.json_message("Calculation not found", HTTPStatus.NOT_FOUND)
+        try:
+            body = await self._read_body(request)
+            if not body.keys() & {"name", "operation", "inputs", "entity_id"}:
+                raise _BadRequest(
+                    "Provide 'name', 'operation', 'inputs' and/or 'entity_id'"
+                )
+            texts = {
+                key: self._str_field(body, key)
+                for key in ("name", "operation", "entity_id")
+                if key in body
+            }
+            calculation = await self.store.async_update_calculation(
+                calculation_id,
+                inputs=_input_ids(body) if "inputs" in body else None,
+                **texts,
+            )
+        except (_BadRequest, ValueError) as exc:
+            return self.json_message(str(exc), HTTPStatus.BAD_REQUEST)
+        return self.json({"calculation": calculation})
+
+    async def delete(self, request: web.Request, calculation_id: str) -> web.Response:
+        if (err := self._admin_error(request)) is not None:
+            return err
+        if not await self.store.async_delete_calculation(calculation_id):
+            return self.json_message("Calculation not found", HTTPStatus.NOT_FOUND)
+        return self.json({"deleted": True})
 
 
 class MagnoliaReplacePlanView(_MagnoliaView):

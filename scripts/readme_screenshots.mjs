@@ -105,6 +105,11 @@ const SHOTS = [
     await check(p, "comp.takeover");
     await around(p, p.locator("magnolia-proxy-panel .composer"), "new-proxy-takeover");
   }],
+  ["new-calculation", async () => {
+    const p = await panel(1280, 1700); await device(p, "Bedroom Climate"); await act(p, "calc-open");
+    for (const id of ["prx_c00000000003", "prx_c00000000004"]) await check(p, "calc.input", id);
+    await around(p, p.locator("magnolia-proxy-panel .composer"), "new-calculation");
+  }],
   ["move-proxy", async () => {
     const p = await panel(); await device(p, "Desk Plug"); await act(p, "toggle", "prx_222222222222");
     await act(p, "move-open", "prx_222222222222"); await check(p, "mv.dest", "vdev_a1b2c3d4e5f6");
