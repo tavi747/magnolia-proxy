@@ -21,6 +21,8 @@ With Magnolia Proxy, your dashboards and automations use the **proxy** instead. 
 - its **history** carries on
 - an **energy counter keeps its running total**, so the Energy dashboard has no gap
 
+You can also combine a device's proxies into a [calculated entity](#calculated-entities), such as the average of two temperature sensors in one room.
+
 ## Contents
 
 - [Installation](#installation)
@@ -65,7 +67,7 @@ The page, the REST API and the services are available to administrators only.
 
 ## Virtual devices
 
-A virtual device is a container for proxies, like a real device holds its entities. Select **New device** at the bottom of the sidebar. You can start in one of two ways.
+A virtual device is a container for proxies, like a real device holds its entities. Select the **New device** button at the bottom left of the device list (hover over a button to see its name). You can start in one of two ways.
 
 ### Start with an empty device
 
@@ -75,7 +77,7 @@ Give it a name and, if you like, an area. You then add proxies to it one at a ti
 
 ### Proxy an existing device
 
-This is the quickest way to get started: pick a real device, and Magnolia Proxy creates a proxy for each of its supported entities in one go. The area defaults to the real device's area.
+This is the quickest way to get started: pick a real device, and Magnolia Proxy creates a proxy for each of its supported entities in one go. The area defaults to the real device's area. Devices that are part of another one, such as the sockets of a power strip, are listed separately, marked *Part of* and the main device's name.
 
 <img src="docs/screenshots/proxy-existing-device.png" alt="Proxying the Desk Meter: take over the device name, take over the entities' names and IDs, energy totals and the entities to proxy" width="460">
 
@@ -96,20 +98,20 @@ Virtual devices are managed, and replaced, from the sidebar page; the integratio
 
 ### Add a proxy
 
-On a virtual device's page, select **Add proxy**. Give the proxy a name and choose the entity it mirrors under **Mirror this entity**. The proxy's type is locked to the source's type: a light proxy can only ever follow lights.
+On a virtual device's page, select **Add proxy**, or use the **New proxy** button at the bottom of the device list. That button adds the proxy to the device open next to the list; on a phone, it adds it to [Unassigned](#organizing-devices-and-proxies). Give the proxy a name and choose the entity it mirrors under **Mirror this entity**. The proxy's type is locked to the source's type: a light proxy can only ever follow lights.
 
 <img src="docs/screenshots/new-proxy-takeover.png" alt="The New proxy form for a light, with Take over the source's name and ID ticked" width="560">
 
 - **Take over the source's name and ID.** Tick this to give the proxy the source's name and entity ID, while the source is renamed with a suffix such as `_source`. Both IDs are filled in for you and you can change them. Dashboards and automations that used the old ID then follow the proxy. The source must have a unique ID (be in the entity registry) to be renamed.
 - **Entity ID.** Without the takeover, the proxy's entity ID is suggested from the [entity ID format](#settings) (by default its name and device), and you can type your own.
-- **Hide the source entity.** Ticked by default: once the proxy exists, the source is hidden in Home Assistant, so dashboards and entity pickers offer only the proxy. The proxy keeps mirroring it. Deleting the last proxy of a source, or pointing that proxy at another source, shows the source again (unless you hid it yourself). **Proxy an existing device** has the same option for all its entities.
+- **Hide the source entity.** Ticked by default: once the proxy exists, the source is hidden in Home Assistant, so dashboards and entity pickers offer only the proxy. The proxy keeps mirroring it. Deleting the last proxy of a source, or pointing that proxy at another source, shows the source again (unless you or its own integration hid it). **Proxy an existing device** has the same option for all its entities.
 - **Icon.** A new proxy copies the source's current icon (its custom icon, if it has one). This is a one-time copy, so you can change the proxy's icon afterwards in Home Assistant.
 
 The **Preview** at the bottom tells you exactly what will happen before you select **Create proxy**.
 
 ### Change, move or delete a proxy
 
-Select a proxy to open it. You can rename it, change or copy its entity ID, point it at another source of the same type (and unit), move it to another device, or delete it.
+Select a proxy to open it. You can rename it, change or copy its entity ID, point it at another source of the same type (and the same or a [convertible unit](#replacing-a-device)), move it to another device, or delete it.
 
 <img src="docs/screenshots/proxy-details.png" alt="The Energy proxy opened, with its entity ID, name, source entity, and Save changes, Move to… and Delete">
 
@@ -159,7 +161,7 @@ If the proxies follow more than one real device (for example two climate sensors
 
 <img src="docs/screenshots/replace-pick.png" alt="Replace device: picking the Shelly Pro 4PM from the devices grouped by area" width="460">
 
-**2. Check the matches.** Each proxy is matched to an equivalent entity on the new device, by type and unit. Most are matched for you (**Auto-matched**); where the new device has several that fit, such as a 4-channel relay, you pick one (**Pick one**). **Keep current source** leaves a proxy as it is.
+**2. Check the matches.** Each proxy is matched to an equivalent entity on the new device, by type and unit. The unit can differ if it converts, such as Wh and kWh, W and kW, or mA and A: the proxy keeps its own unit and converts the new readings, so its history continues without a jump. Most are matched for you (**Auto-matched**); where the new device has several that fit, such as a 4-channel relay, you pick one (**Pick one**). **Keep current source** leaves a proxy as it is.
 
 <img src="docs/screenshots/replace-device.png" alt="Replace device: Relay and Power each need a choice between the Pro 4PM's channels" width="460">
 
@@ -206,11 +208,11 @@ A moved proxy keeps its entity ID, history and energy total; only its Home Assis
 
 ### Hide all source entities
 
-The eye button next to **New device** hides every source a proxy mirrors, after showing you the list. Use it for proxies made before the option above existed. Sources without a unique ID, and old-style notify actions, can't be hidden. To show a source again, go to **Settings › Entities**.
+The eye button at the bottom of the device list hides every source a proxy mirrors, after showing you the list. Use it for proxies made before the option above existed. Sources without a unique ID, and old-style notify actions, can't be hidden. To show a source again, go to **Settings › Entities**.
 
 ## Backup & restore
 
-The box button next to **New device** opens **Backup & restore**.
+The box button at the bottom of the device list opens **Backup & restore**.
 
 <img src="docs/screenshots/backup.png" alt="Backup & restore: Download backup and Choose backup file…" width="460">
 
@@ -225,7 +227,7 @@ Home Assistant's own backups (**Settings → System → Backups**) include Magno
 
 ## Settings
 
-The cog button next to **New device** opens **Settings**.
+The cog button at the top of the device list, next to the title, opens **Settings**.
 
 **Entity ID format for new proxies** chooses what a new proxy's entity ID is built from, like Home Assistant's own *Entity ID format for new entities*: **Entity** (the proxy's name), **Area**, **Device**, **Floor** and **Parent device** (the device the source's device is part of or connects through, such as a power strip). Drag the parts into order (or focus one and press ← →), remove one with its ×, and add one with **Add**. **Entity** is always there. The default is **Entity, Device**.
 
@@ -283,7 +285,7 @@ Two actions are also available in automations and scripts: **Magnolia Proxy: Cre
 
 ## Development
 
-Integration tests run against a real Home Assistant core (with `pytest-homeassistant-custom-component`, Python 3.13):
+Integration tests run against a real Home Assistant core (with `pytest-homeassistant-custom-component`, Python 3.14):
 
 ```bash
 python3 -m venv .venv && . .venv/bin/activate
