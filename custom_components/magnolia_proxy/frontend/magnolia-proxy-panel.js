@@ -1206,6 +1206,11 @@ function updateNdIds(){
   const b = $('[data-act="do-new-device"]'); if (b) b.disabled = S.busy || !ndReady(s, ids, real);
   const nh = root.getElementById("nd-vnh"); if (nh) { nh.innerHTML = ndNameHint(s, real); root.getElementById("nd-vname").setAttribute("aria-invalid", String(!!ndNameErr(s, real))); }
 }
+// Replace device: the source device picked in the first step, as its bySrcDevice group.
+// That step (and s.source) exists only when the proxies follow more than one device.
+const NO_DEV = "none";       // s.source for sources on no device
+const srcName = sg => sg.dev ? sg.dev.name : "No device";
+const rpSource = s => s.source ? bySrcDevice(group().proxies).find(sg => (sg.id || NO_DEV) === s.source) : undefined;
 function rpListHtml(s){ return devListHtml(s, "rp.target", "rp-target"); }
 // Real devices grouped by area with the sheet's search applied (s.q, s.target).
 // Each area's header collapses its group (s.closed holds the collapsed areas);
@@ -1594,12 +1599,22 @@ function renderSheet(){
     foot = `<button class="btn" data-act="sheet-close">Cancel</button><button class="btn primary" data-act="do-move" ${(!s.dest||busy)?"disabled":""}>${busy?"Moving…":"Move"}</button>`;
   } else if (s.type === "replace") {
     const g = group(); title = "Replace device";
-    if (s.step === 1) {
-      const rds = S.data.real_devices || [];
-      body = `<p style="color:var(--text2)">Pick the new real device. Every proxy of <b style="color:var(--text)">${esc(s.name)}</b> is matched to an equivalent entity.</p>` +
+    if (s.step === 0) {
+      // The proxies follow several real devices: only one of them is replaced at a time.
+      const srcs = bySrcDevice(g.proxies);
+      body = `<p style="color:var(--text2)">The proxies of <b style="color:var(--text)">${esc(s.name)}</b> follow ${srcs.length} source devices. Only the proxies of the one you pick change.</p>
+        <fieldset><legend class="fl">Which one do you want to replace?</legend>${srcs.map(sg => {
+          const st = status(sg.proxies), model = sg.dev ? [sg.dev.manufacturer, sg.dev.model].filter(Boolean).join(" · ") : "Sources that aren’t on a device, or no longer exist";
+          return radio("rp-source", sg.id || NO_DEV, s.source === (sg.id || NO_DEV), esc(srcName(sg)) + (st === "warn" ? ` <span class="tag warn">${esc(statusLabel(st))}</span>` : ""),
+            (model ? esc(model) + "<br>" : "") + esc(sg.proxies.map(p => p.name).join(", ")), "rp.source");
+        }).join("")}</fieldset>`;
+      foot = `<button class="btn" data-act="sheet-close">Cancel</button><button class="btn primary" data-act="rp-next" ${rpSource(s)?"":"disabled"}>Next</button>`;
+    } else if (s.step === 1) {
+      const rds = S.data.real_devices || [], from = rpSource(s);
+      body = `<p style="color:var(--text2)">Pick the new real device${from?.dev ? ` that replaces <b style="color:var(--text)">${esc(from.dev.name)}</b>` : ""}. ${from ? `${from.proxies.length === 1 ? "Its proxy" : `Each of its ${from.proxies.length} proxies`} in` : "Every proxy of"} <b style="color:var(--text)">${esc(s.name)}</b> is matched to an equivalent entity.</p>` +
         (rds.length ? `<div class="search rps"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4 4"/></svg><input class="in" type="search" id="rp-q" data-bind="rp.q" value="${esc(s.q||"")}" placeholder="Search devices, areas, entities" aria-label="Search real devices" aria-controls="rp-list" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search"></div>
           <div id="rp-list">${rpListHtml(s)}</div>` : `<div class="none">No real devices found.</div>`);
-      foot = `<button class="btn" data-act="sheet-close">Cancel</button><button class="btn primary" data-act="rp-plan" ${(!s.target||busy)?"disabled":""}>${busy?"Matching…":"Find matches"}</button>`;
+      foot = `${s.source ? `<button class="btn" data-act="rp-back">Back</button>` : `<button class="btn" data-act="sheet-close">Cancel</button>`}<button class="btn primary" data-act="rp-plan" ${(!s.target||busy)?"disabled":""}>${busy?"Matching…":"Find matches"}</button>`;
     } else if (s.step === 3) {
       title = "Replace done";
       body = reportHtml(s.report);
@@ -1655,7 +1670,7 @@ function renderSheet(){
         return `<li><div class="top"><strong>${esc(it.proxy_name)}</strong><span class="tag">${esc(it.locked_domain)}</span>${tag}</div>
           <div class="cur">now: ${esc(it.current_source_entity)}</div>${none ? "" : sel}${modes}${matchHtml}${aside}</li>`;
       }).join("");
-      body = `<p style="color:var(--text2)">Matched against <b style="color:var(--text)">${esc(s.targetName)}</b>.${open?` <span style="color:var(--mp-warn-text)">${plural(open,"proxy").replace("proxys","proxies")} need${open===1?"s":""} a choice.</span>`:""}</p><ul class="rp">${items}</ul>`;
+      body = `<p style="color:var(--text2)">${s.sourceName ? `Replacing <b style="color:var(--text)">${esc(s.sourceName)}</b>. ` : ""}Matched against <b style="color:var(--text)">${esc(s.targetName)}</b>.${open?` <span style="color:var(--mp-warn-text)">${plural(open,"proxy").replace("proxys","proxies")} need${open===1?"s":""} a choice.</span>`:""}</p><ul class="rp">${items}</ul>`;
       foot = `<button class="btn" data-act="rp-back">Back</button><button class="btn primary" data-act="rp-apply" ${(!changes||busy||Object.values(s.badPick).some(Boolean))?"disabled":""}>${busy?"Applying…":changes?`Apply ${plural(changes,"change")}`:"Nothing to apply"}</button>`;
     }
   } else if (s.type === "backup") {
@@ -2014,14 +2029,16 @@ const ACT = {
     if (l) l.innerHTML = nd ? devListHtml(s, "nd.target", "nd-target") : rpListHtml(s);
     focusByFid(fid);
   },
-  "replace": () => { const g = group(); openSheet({ type:"replace", step:1, name:g.name, target:"", q:"", match:{}, items:[], picks:{}, pickText:{}, badPick:{}, modes:{}, aside:{} }); },
+  "replace": () => { const g = group(); openSheet({ type:"replace", step:bySrcDevice(g.proxies).length > 1 ? 0 : 1, source:"", name:g.name, target:"", q:"", match:{}, items:[], picks:{}, pickText:{}, badPick:{}, modes:{}, aside:{} }); },
+  "rp-next": () => { const s = S.sheet; if (!rpSource(s)) return; s.step = 1; s.scrollKeep = 0; render(); $(".sheet")?.focus({preventScroll:true}); },
   "rp-plan": async () => {
-    const s = S.sheet; let r;
+    const s = S.sheet, from = rpSource(s); let r;
+    if (s.source && !from) { s.step = 0; s.source = ""; render(); return; }   // its proxies changed meanwhile
     const rd = S.data.real_devices.find(x => x.id === s.target);
     const ok = await act(async () => { r = await api("POST", "magnolia_proxy/replace_plan", { virtual_device_id:S.sel, target_device_id:s.target }); }, null, true);
-    if (ok && S.sheet) { s.items = r.items; s.targetName = rd?.name || s.target; s.picks = {}; s.pickText = {}; s.badPick = {}; s.chosen = {}; s.match = {}; s.aside = {}; r.items.forEach(it => { s.picks[it.proxy_id] = it.selected_source_entity || ""; s.pickText[it.proxy_id] = s.picks[it.proxy_id]; }); s.step = 2; render(); $(".sheet")?.focus({preventScroll:true}); }
+    if (ok && S.sheet) { s.items = from ? r.items.filter(it => from.proxies.some(p => p.id === it.proxy_id)) : r.items; s.sourceName = from ? srcName(from) : ""; s.targetName = rd?.name || s.target; s.picks = {}; s.pickText = {}; s.badPick = {}; s.chosen = {}; s.match = {}; s.aside = {}; s.items.forEach(it => { s.picks[it.proxy_id] = it.selected_source_entity || ""; s.pickText[it.proxy_id] = s.picks[it.proxy_id]; }); s.step = 2; s.scrollKeep = 0; render(); $(".sheet")?.focus({preventScroll:true}); }
   },
-  "rp-back": () => { S.sheet.step = 1; S.sheet.error = null; render(); },
+  "rp-back": () => { const s = S.sheet; s.step -= 1; s.error = null; s.scrollKeep = 0; render(); $(".sheet")?.focus({preventScroll:true}); },
   "rp-apply": async () => {
     const s = S.sheet, mappings = {}, energy_modes = {}; let res;
     s.items.forEach(it => { const pick = s.picks[it.proxy_id]; if (pick && pick !== it.current_source_entity) { mappings[it.proxy_id] = pick; const p = findProxy(it.proxy_id); if (p && p.is_energy) energy_modes[it.proxy_id] = s.modes[it.proxy_id] || "continue"; } });
@@ -2125,7 +2142,8 @@ function bind(path, el, type){
     case "nd.area": S.sheet.area = v; S.sheet.areaTouched = true; if (S.sheet.step === 2) updateNdIds(); break;
     case "nd.name": { S.sheet.name = v; const b = $('[data-act="do-new-device"]'); if (b) b.disabled = !v.trim() || S.busy; break; }
     case "dp.rename": S.sheet.rename = el.checked; render(); break;
-    case "rp.target": S.sheet.target = v; render(); break;
+    case "rp.source": S.sheet.source = v; S.sheet.scrollKeep = $(".sbody")?.scrollTop ?? null; render(); break;
+    case "rp.target": S.sheet.target = v; S.sheet.scrollKeep = $(".sbody")?.scrollTop ?? null; render(); break;
     case "mv.dest": S.sheet.dest = v; render(); break;
     case "at.pick": {
       const s = S.sheet; s.picked = el.checked ? [...new Set([...s.picked, v])] : s.picked.filter(x => x !== v);

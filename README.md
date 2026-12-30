@@ -151,6 +151,10 @@ Calculations are listed under **Calculated** on the device's page. Select one to
 
 This is where Magnolia Proxy earns its keep. On a virtual device's page, select **Replace device**.
 
+If the proxies follow more than one real device (for example two climate sensors in one room), first pick the source device you want to replace. Only its proxies are matched; the others keep their sources.
+
+<img src="docs/screenshots/replace-source.png" alt="Replace device: choosing which of the two climate sensors behind Bedroom Climate to replace" width="460">
+
 **1. Pick the new device.** Devices are grouped by area, and you can search by device, area or entity.
 
 <img src="docs/screenshots/replace-pick.png" alt="Replace device: picking the Shelly Pro 4PM from the devices grouped by area" width="460">
